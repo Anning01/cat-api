@@ -112,12 +112,17 @@ it('immediately reloads users when component sorting changes',async()=>{
 
 it('shows billing usage and references directly without detail actions, including zero and false values',async()=>{
   vi.mocked(request).mockImplementation(async path=>({code:0,message:'ok',data:String(path).includes('/parties')?{users:[]}:{items:[
-    {id:7,user_name:'测试用户',created_at:'2026-11-12T15:18:51Z',billing_type:'text',cost:'2.100991',balance_after:'0.952936',usage_record_id:1444,usage:{input_tokens:0,output_tokens:55496,missing_usage:false}},
+    {id:7,user_id:42,user_name:'手机用户 138****1234',model_name:'同名模型',model:'public-text',model_config_id:21,discount:'0.625',created_at:'2026-11-12T15:18:51Z',billing_type:'text',cost:'2.100991',balance_after:'0.952936',usage_record_id:1444,usage:{input_tokens:0,output_tokens:55496,missing_usage:false}},
     {id:8,created_at:'2026-11-12T15:18:52Z',billing_type:'image',cost:'0.123456',balance_after:'0',usage:{}},
   ],pagination:{total:2,page:1,page_size:20,pages:1}}}))
   const wrapper=await mountPage('billing');await flushPromises()
   const rows=wrapper.findAll('.console-data-table tbody tr')
-  expect(rows[0]!.text()).toContain('1444')
+  expect(wrapper.get('thead').text()).toContain('流水 ID')
+  for (const value of ['#7','1444','138****1234','用户编号 #42','同名模型','public-text','nv-21','6.25折']) {
+    expect(rows[0]!.text()).toContain(value)
+  }
+  expect(rows[1]!.text()).toContain('模型未记录')
+  expect(rows[1]!.get('.billing-discount').text()).toBe('未记录')
   expect(rows[0]!.text()).toContain('2.100991')
   expect(rows[0]!.text()).toContain('0.952936')
   expect(rows[0]!.get('.billing-identity').text()).toContain('2026/11/12 23:18:51')
@@ -151,6 +156,43 @@ it('keeps billing totals in the list toolbar and switches scope without losing d
   expect(request).toHaveBeenCalledWith(expect.stringMatching(/\/billing\/statements\?.*start_date=2026-11-01/))
   expect(wrapper.find('button[aria-label="操作用户"]').exists()).toBe(true)
   expect(wrapper.findAll('button').some(button=>button.text()==='导出当前筛选')).toBe(true)
+  wrapper.unmount()
+})
+
+it('shows calendar-month charges by model for the selected scope and searches across IDs', async () => {
+  vi.mocked(request).mockImplementation(async path => {
+    const url = new URL(String(path),'https://local.test')
+    const data = url.pathname.endsWith('/by-model')
+      ? { month:url.searchParams.get('month'), items:[
+        {model_config_id:21,model_name:'同名模型',model:'public-model',total_cost:'30.123456',total_transactions:23},
+        {model_config_id:22,model_name:'同名模型',model:'public-model',total_cost:'18.000001',total_transactions:16},
+      ] }
+      : url.pathname.endsWith('/parties') ? {users:[]} : {items:[],pagination:{total:0,page:1,page_size:20,pages:0}}
+    return {code:0,data}
+  })
+  const wrapper=await mountPage('billing')
+  await flushPromises()
+  await wrapper.get('input[type=date]').setValue('2026-10-20')
+  await wrapper.get('.billing-views button:last-child').trigger('click')
+  await flushPromises()
+  await wrapper.get('input[type=month]').setValue('2026-11')
+  await wrapper.get('form.console-filterbar').trigger('submit')
+  await flushPromises()
+  expect(request).toHaveBeenCalledWith('/billing/statements/by-model?month=2026-11')
+  expect(wrapper.text()).toContain('2026-11')
+  expect(wrapper.find('.app-pagination').exists()).toBe(false)
+  const rows=()=>wrapper.findAll('.monthly-panel tbody tr')
+  expect(rows()).toHaveLength(2)
+  await wrapper.get('.monthly-panel input[type=search]').setValue('NV-22')
+  expect(rows()).toHaveLength(1)
+  expect(rows()[0]!.text()).toContain('18.000001')
+  await wrapper.get('button[aria-label="查看范围"]').trigger('click')
+  Array.from(document.querySelectorAll<HTMLButtonElement>('[role=option]')).find(option=>option.textContent?.trim()==='我的')!.click()
+  await flushPromises()
+  expect(request).toHaveBeenCalledWith('/billing/mine/by-model?account_user_id=1&month=2026-11')
+  await wrapper.get('.billing-views button:first-child').trigger('click')
+  await flushPromises()
+  expect(wrapper.get<HTMLInputElement>('input[type=date]').element.value).toBe('2026-10-20')
   wrapper.unmount()
 })
 

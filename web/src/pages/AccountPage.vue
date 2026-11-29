@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useId, computed, onBeforeUnmount, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import AppDialog from '@/components/AppDialog.vue'
 import { RefreshCw, ArrowUpRight } from 'lucide-vue-next'
 import ConsolePage from '@/components/ConsolePage.vue'
@@ -14,11 +15,12 @@ import QilingLogin from '@/features/auth/QilingLogin.vue'
 import PhoneLogin from '@/features/auth/PhoneLogin.vue'
 import { useAuthStore } from '@/features/auth/authStore'
 import { API_BASE, getAuthToken, request } from '@/api'
-import { tr } from '@/i18n'
+import { dateLocale, tr } from '@/i18n'
 import { money, dateTime, rechargeOpen, orderLabels, orderTone, billingLabels, label } from '@/shared/console'
 import { notice } from '@/shared/notice'
 import type { SingleResponse } from '@/types'
-import type { AccountRow, AccountTable } from '@/features/account/types'
+import BillingModelLabel from '@/features/account/BillingModelLabel.vue'
+import type { AccountRow, AccountTable, MonthlyModelReport } from '@/features/account/types'
 
 const props=defineProps<{section:'profile'|'orders'|'billing'}>()
 const auth=useAuthStore()
@@ -27,13 +29,47 @@ const heading=computed(()=>({profile:{title:'个人中心',description:'管理�
 const name=computed(()=>auth.user?.nickname||auth.user?.username||'')
 const data=ref<AccountTable>(),loading=ref(false),error=ref(''),page=ref(1),pageSize=ref(20)
 const scope=ref(auth.isSuperAdmin?'all':'mine'),search=ref(''),status=ref(''),accountId=ref(''),actorId=ref(''),start=ref(''),end=ref('')
+const route = useRoute()
+const router = useRouter()
+const isMonthly = computed(() => props.section === 'billing' && route.query.view === 'monthly')
+const beijingMonth = () => new Intl.DateTimeFormat('sv-SE', {
+  timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit',
+}).format(new Date())
+const month = ref(beijingMonth())
+const monthlyReport = ref<MonthlyModelReport>()
+const modelSearch = ref('')
+const visibleModels = computed(() => {
+  const term = modelSearch.value.trim().toLowerCase()
+  return monthlyReport.value?.items.filter(item =>
+    !term || [item.model_name, item.model, item.model_config_id == null ? '' : `nv-${item.model_config_id}`].some(value => String(value ?? '').toLowerCase().includes(term))
+  ) ?? []
+})
+function discountText(raw: AccountRow['discount']) {
+  if (raw == null || raw === '' || !Number.isFinite(Number(raw))) return tr('未记录')
+  const rate = Number(raw)
+  if (rate === 1) return tr('原价（10折）')
+  if (rate > 1) return tr('计费倍率 {p0}×', { p0: rate })
+  const tenths = new Intl.NumberFormat(dateLocale.value, {maximumSignificantDigits: 15}).format(rate * 10)
+  return tr('{p0}折', { p0: tenths, p1: new Intl.NumberFormat('en', {style: 'percent', maximumSignificantDigits: 15}).format(rate) })
+}
+function changeBillingView(view: 'entries' | 'monthly') {
+  const query = { ...route.query }
+  if (view === 'monthly') query.view = view
+  else delete query.view
+  void router.replace({ query })
+}
+function clearAndLoad() {
+  data.value = undefined
+  monthlyReport.value = undefined
+  apply()
+}
 const parties=ref<{id:number;name:string}[]>([])
 const editOpen=ref(false),nickname=ref(''),profileBusy=ref(false),profileError=ref(''),oldPassword=ref(''),newPassword=ref(''),bindOpen=ref(false)
 const selected=ref<AccountRow>(),detailBusy=ref(false),detailError=ref(''),refundOrder=ref<AccountRow>(),refundReason=ref(''),refundBusy=ref(false),refundError=ref(''),exportBusy=ref(false)
 let epoch=0,detailEpoch=0
 function filters(){
  const query=new URLSearchParams()
- for(const [key,value] of Object.entries({search:props.section==='orders'?search.value:'',status:props.section==='orders'?status.value:'',start_date:start.value,end_date:end.value}))if(value)query.set(key,value)
+ for(const [key,value] of Object.entries({search:props.section==='orders'?search.value:'',status:props.section==='orders'?status.value:'',start_date:isMonthly.value?'':start.value,end_date:isMonthly.value?'':end.value}))if(value)query.set(key,value)
  if(auth.isSuperAdmin&&scope.value==='all'){if(accountId.value)query.set('account_user_id',accountId.value);if(props.section==='billing'&&actorId.value)query.set('user_id',actorId.value)}
  else if(auth.user)query.set('account_user_id',String(auth.user.id))
  return query
@@ -42,18 +78,27 @@ async function load(){
  const current=++epoch;loading.value=true;error.value=''
  try{
   if(props.section==='profile'){await auth.refreshMe();return}
-  if(start.value&&end.value&&start.value>end.value)throw new Error(tr('开始日期不能晚于结束日期'))
-  const query=filters();query.set('page',String(page.value));query.set('page_size',String(pageSize.value))
+  const query=filters()
   const path=props.section==='orders'?'/account/orders':auth.isSuperAdmin&&scope.value==='all'?'/billing/statements':'/billing/mine'
-  const result=await request<SingleResponse<AccountTable>>(path+'?'+query)
-  if(current!==epoch)return
-  data.value=result.data
+  if(isMonthly.value) {
+   if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(month.value)) throw new Error(tr('请输入有效月份（YYYY-MM）'))
+   query.set('month',month.value)
+   const result=await request<SingleResponse<MonthlyModelReport>>(path+'/by-model?'+query)
+   if(current!==epoch)return
+   monthlyReport.value=result.data
+  } else {
+   if(start.value&&end.value&&start.value>end.value)throw new Error(tr('开始日期不能晚于结束日期'))
+   query.set('page',String(page.value));query.set('page_size',String(pageSize.value))
+   const result=await request<SingleResponse<AccountTable>>(path+'?'+query)
+   if(current!==epoch)return
+   data.value=result.data
+  }
   if(auth.isSuperAdmin&&!parties.value.length){try{const result=await request<SingleResponse<{users:{id:number;name:string}[]}>>('/billing/statements/parties');if(current===epoch)parties.value=result.data.users}catch{/* IDs and the current list remain usable. */}}
  }catch(cause){if(current===epoch)error.value=cause instanceof Error?cause.message:tr('加载失败')}
  finally{if(current===epoch)loading.value=false}
 }
 function apply(){page.value=1;void load()}
-function reset(){search.value='';status.value='';accountId.value='';actorId.value='';start.value='';end.value='';apply()}
+function reset(){search.value='';status.value='';accountId.value='';actorId.value='';start.value='';end.value='';month.value=beijingMonth();modelSearch.value='';apply()}
 async function saveProfile(){
  if(profileBusy.value)return
  profileBusy.value=true;profileError.value=''
@@ -92,14 +137,21 @@ async function exportCSV(){
  exportBusy.value=true
  try{const query=filters();if(data.value?.snapshot_id!==undefined)query.set('snapshot_id',String(data.value.snapshot_id));const response=await fetch(API_BASE+'/billing/statements/export?'+query,{headers:{Authorization:'Bearer '+getAuthToken()}});if(!response.ok||!response.headers.get('content-type')?.includes('text/csv'))throw new Error(tr('导出失败，请重试'));const url=URL.createObjectURL(await response.blob()),a=document.createElement('a');a.href=url;a.download='billing-statement.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}catch(cause){notice.error(cause instanceof Error?cause.message:tr('导出失败'))}finally{exportBusy.value=false}
 }
-watch(()=>props.section,()=>{page.value=1;search.value='';status.value='';accountId.value='';actorId.value='';data.value=undefined;selected.value=undefined;start.value='';end.value='';void load()},{immediate:true})
+watch([() => props.section, isMonthly], ([section], [previousSection]) => {
+  if (section !== previousSection) {
+    search.value = ''; status.value = ''; accountId.value = ''; actorId.value = ''
+    modelSearch.value = ''; month.value = beijingMonth(); selected.value = undefined
+    start.value = ''; end.value = ''
+  }
+  clearAndLoad()
+}, { immediate:true })
 onBeforeUnmount(()=>{++epoch;++detailEpoch})
 const formId=useId()
 const editDialog=ref<InstanceType<typeof AppDialog>>()
 </script>
 <template>
  <ConsolePage :title="tr(heading.title)" :description="tr(heading.description)" :class="['account-'+section,{'account-records':section!=='profile'}]">
-  <template #actions><AppButton variant="secondary" :loading="loading" @click="load"><RefreshCw :size="16"/>{{ tr('刷新') }}</AppButton><AppButton v-if="section==='orders'" variant="primary" @click="rechargeOpen=true">{{ tr('充值') }}</AppButton><AppButton v-if="section==='billing'&&auth.isSuperAdmin&&scope==='all'" variant="secondary" :loading="exportBusy" :disabled="loading||!data" @click="exportCSV">{{ tr('导出当前筛选') }}</AppButton></template>
+  <template #actions><AppButton variant="secondary" :loading="loading" @click="load"><RefreshCw :size="16"/>{{ tr('刷新') }}</AppButton><AppButton v-if="section==='orders'" variant="primary" @click="rechargeOpen=true">{{ tr('充值') }}</AppButton><AppButton v-if="section==='billing'&&!isMonthly&&auth.isSuperAdmin&&scope==='all'" variant="secondary" :loading="exportBusy" :disabled="loading||!data" @click="exportCSV">{{ tr('导出当前筛选') }}</AppButton></template>
   <p v-if="error" class="console-error" role="alert">{{ error }} <button @click="load">{{ tr('重试') }}</button></p>
   <template v-if="section==='profile'">
    <div class="profile-layout">
@@ -132,14 +184,47 @@ const editDialog=ref<InstanceType<typeof AppDialog>>()
    </div>
   </template>
   <template v-else>
-   <search><form class="console-filterbar" @submit.prevent="apply"><label v-if="auth.isSuperAdmin" class="account-scope" :for="formId+'-scope'">{{ tr('查看范围') }}<AppSelect :id="formId+'-scope'" :model-value="scope" :ariaLabel="tr('查看范围')" :options="[{value:'all',label:tr('全平台')},{value:'mine',label:tr('我的')}]" @update:model-value="value=>{scope=value;data=undefined;apply()}"/></label><label :for="formId+'-field-4'" v-if="section==='orders'">{{ tr('搜索') }}<input name="field-4" :id="formId+'-field-4'" v-model="search" type="search" autocorrect="off" :placeholder="tr('订单号或用户')"/></label><label :for="formId+'-field-5'" v-if="section==='orders'">{{ tr('订单状态') }}<AppSelect :id="formId+'-field-5'" v-model="status" :ariaLabel="tr('订单状态')" :options="[{value:'',label:tr('全部状态')},...Object.entries(orderLabels).map(([value,text])=>({value,label:tr(text)}))]"/></label><label :for="formId+'-field-6'" v-if="auth.isSuperAdmin&&scope==='all'">{{ tr('账户用户') }}<AppSelect :id="formId+'-field-6'" v-model="accountId" :ariaLabel="tr('账户用户')" :options="[{value:'',label:tr('全部用户')},...parties.map(user=>({value:String(user.id),label:user.name+' · #'+user.id}))]" searchable/></label><label :for="formId+'-field-7'" v-if="section==='billing'&&auth.isSuperAdmin&&scope==='all'">{{ tr('操作用户') }}<AppSelect :id="formId+'-field-7'" v-model="actorId" :ariaLabel="tr('操作用户')" :options="[{value:'',label:tr('全部用户')},...parties.map(user=>({value:String(user.id),label:user.name+' · #'+user.id}))]" searchable/></label><label :for="formId+'-field-8'">{{ tr('开始日期') }}<input name="field-8" :id="formId+'-field-8'" v-model="start" type="date" :max="end||undefined"/></label><label :for="formId+'-field-9'">{{ tr('结束日期') }}<input name="field-9" :id="formId+'-field-9'" v-model="end" type="date" :min="start||undefined"/></label><AppButton type="submit" variant="primary" :disabled="loading">{{ tr('查询') }}</AppButton><AppButton variant="secondary" @click="reset">{{ tr('重置') }}</AppButton></form></search>
-   <section class="console-table-panel is-compact" :class="{'has-records':Boolean(data?.items.length)}" :aria-busy="loading">
+   <div v-if="section==='billing'" class="console-segmented billing-views" role="group" :aria-label="tr('账单视图')">
+    <button type="button" :class="{'is-active':!isMonthly}" :aria-pressed="!isMonthly" @click="changeBillingView('entries')">{{ tr('消费明细') }}</button>
+    <button type="button" :class="{'is-active':isMonthly}" :aria-pressed="isMonthly" @click="changeBillingView('monthly')">{{ tr('模型月汇总') }}</button>
+   </div>
+   <search>
+    <form class="console-filterbar" @submit.prevent="apply">
+    <label v-if="auth.isSuperAdmin" class="account-scope" :for="formId+'-scope'">{{ tr('查看范围') }}<AppSelect :id="formId+'-scope'" :model-value="scope" :ariaLabel="tr('查看范围')" :options="[{value:'all',label:tr('全平台')},{value:'mine',label:tr('我的')}]" @update:model-value="value=>{scope=value;clearAndLoad()}"/></label>
+    <label :for="formId+'-field-4'" v-if="section==='orders'">{{ tr('搜索') }}<input name="field-4" :id="formId+'-field-4'" v-model="search" type="search" autocorrect="off" :placeholder="tr('订单号或用户')"/></label>
+    <label :for="formId+'-field-5'" v-if="section==='orders'">{{ tr('订单状态') }}<AppSelect :id="formId+'-field-5'" v-model="status" :ariaLabel="tr('订单状态')" :options="[{value:'',label:tr('全部状态')},...Object.entries(orderLabels).map(([value,text])=>({value,label:tr(text)}))]"/></label>
+    <label :for="formId+'-field-6'" v-if="auth.isSuperAdmin&&scope==='all'">{{ tr('账户用户') }}<AppSelect :id="formId+'-field-6'" v-model="accountId" :ariaLabel="tr('账户用户')" :options="[{value:'',label:tr('全部用户')},...parties.map(user=>({value:String(user.id),label:user.name+' · #'+user.id}))]" searchable/></label>
+    <label :for="formId+'-field-7'" v-if="section==='billing'&&auth.isSuperAdmin&&scope==='all'">{{ tr('操作用户') }}<AppSelect :id="formId+'-field-7'" v-model="actorId" :ariaLabel="tr('操作用户')" :options="[{value:'',label:tr('全部用户')},...parties.map(user=>({value:String(user.id),label:user.name+' · #'+user.id}))]" searchable/></label>
+    <label v-if="!isMonthly" :for="formId+'-field-8'">{{ tr('开始日期') }}<input name="field-8" :id="formId+'-field-8'" v-model="start" type="date" :max="end||undefined"/></label>
+    <label v-if="!isMonthly" :for="formId+'-field-9'">{{ tr('结束日期') }}<input name="field-9" :id="formId+'-field-9'" v-model="end" type="date" :min="start||undefined"/></label>
+    <label v-if="isMonthly" class="billing-month" :for="formId+'-month'">{{ tr('账单月份') }}
+     <input :id="formId+'-month'" name="month" type="month" v-model="month" required pattern="[0-9]{4}-(0[1-9]|1[0-2])" placeholder="YYYY-MM"/>
+    </label>
+    <AppButton type="submit" variant="primary" :disabled="loading">{{ tr('查询') }}</AppButton><AppButton variant="secondary" @click="reset">{{ tr('重置') }}</AppButton></form>
+   </search>
+   <section v-if="isMonthly" class="console-table-panel is-compact monthly-panel" :class="{'has-records':visibleModels.length}" :aria-busy="loading">
+    <div class="console-table-toolbar">
+     <div class="account-list-heading"><h2>{{ tr('模型月汇总') }}</h2><span v-if="monthlyReport" class="muted">{{ monthlyReport.month }} · {{ tr('北京时间') }}</span></div>
+     <input v-model="modelSearch" type="search" :aria-label="tr('搜索模型名称或调用名')" :placeholder="tr('搜索模型名称或调用名')"/>
+    </div>
+    <ConsoleTable :caption="tr('模型月汇总')">
+     <thead><tr><th scope="col">{{ tr('模型 / 调用 ID') }}</th><th scope="col" class="numeric">{{ tr('扣费笔数') }}</th><th scope="col" class="numeric">{{ tr('实际扣费') }}</th></tr></thead>
+     <tbody><tr v-for="item in visibleModels" :key="JSON.stringify([item.model_config_id,item.model,item.model_name])">
+      <th scope="row"><BillingModelLabel :item="item"/></th><td class="numeric">{{ item.total_transactions }}</td><td class="numeric">¥ {{ money(item.total_cost) }}</td>
+     </tr></tbody>
+    </ConsoleTable>
+    <div v-if="loading&&!monthlyReport" class="console-skeleton" role="status">{{ tr('正在加载…') }}<i v-for="n in 5" :key="n"/></div>
+    <p v-else-if="!visibleModels.length&&!error" class="console-empty">{{ monthlyReport?.items.length ? tr('无匹配结果') : tr('所选月份暂无扣费记录') }}</p>
+   </section>
+   <section v-else class="console-table-panel is-compact" :class="{'has-records':Boolean(data?.items.length)}" :aria-busy="loading">
     <div class="console-table-toolbar"><div class="account-list-heading"><h2>{{ tr(section==='orders'?'订单列表':'消费明细') }} <small v-if="!data?.summary">{{ tr('共 {p0} 条',{p0:data?.pagination.total??'—'}) }}</small></h2><dl v-if="data?.summary" class="billing-summary"><div><dt>{{ tr('实际消费') }}</dt><dd>¥ {{ money(data.summary.total_cost) }}</dd></div><div><dt>{{ tr('计费记录') }}</dt><dd>{{ data.summary.total_transactions }}</dd></div></dl></div><span class="muted">{{ tr('时间：北京时间（UTC+8）') }}</span></div>
     <ConsoleTable :caption="tr(section==='orders'?'订单列表':'消费明细')" :class="{'billing-table':section==='billing'}">
      <thead><tr>
-      <th scope="col">{{ tr(section==='orders'?'订单号':'流水 / 创建时间') }}</th>
+      <th scope="col">{{ tr(section==='orders'?'订单号':'流水 ID / 创建时间') }}</th>
       <th scope="col" v-if="auth.isSuperAdmin&&scope==='all'">{{ tr('用户') }}</th>
+      <th scope="col" v-if="section==='billing'">{{ tr('模型 / 调用 ID') }}</th>
       <th scope="col" v-if="section==='billing'">{{ tr('类别') }}</th>
+      <th scope="col" v-if="section==='billing'">{{ tr('成交折扣') }}</th>
       <th scope="col" v-if="section==='billing'">{{ tr('用量') }}</th>
       <th scope="col" class="numeric">{{ tr(section==='orders'?'充值金额':'实际扣费') }}</th>
       <th scope="col" v-if="section==='billing'" class="numeric">{{ tr('扣后余额') }}</th><th scope="col" v-else>{{ tr('状态') }}</th>
@@ -148,8 +233,18 @@ const editDialog=ref<InstanceType<typeof AppDialog>>()
      </tr></thead>
      <tbody><tr v-for="row in data?.items" :key="row.id">
       <th scope="row"><button v-if="section==='orders'" class="table-link" @click="showOrder(row)">{{ row.out_trade_no }}</button><div v-else class="billing-identity"><strong>#{{ row.id }}</strong><small>{{ dateTime(row.created_at) }}</small></div></th>
-      <td v-if="auth.isSuperAdmin&&scope==='all'">{{ row.user_name||row.nickname||row.username||row.user_id||'—' }}</td>
-      <td v-if="section==='billing'">{{ label(row.billing_type,billingLabels) }}</td>
+      <td v-if="auth.isSuperAdmin&&scope==='all'">
+       <template v-if="section==='billing'">
+        <div class="billing-party">{{ row.user_name || row.account_name || '—' }}
+         <small v-if="row.user_id != null">{{ tr('用户编号') }} #{{ row.user_id }}</small>
+         <small v-if="row.account_user_id != null && row.account_user_id !== row.user_id">{{ tr('扣款账户') }} {{ row.user_id != null ? row.account_name : '' }} #{{ row.account_user_id }}</small>
+        </div>
+       </template>
+       <template v-else>{{ row.user_name||row.nickname||row.username||row.user_id||'—' }}</template>
+      </td>
+      <td v-if="section==='billing'"><BillingModelLabel :item="row"/></td>
+      <td v-if="section==='billing'" class="billing-category">{{ label(row.billing_type,billingLabels) }}</td>
+      <td v-if="section==='billing'" class="billing-discount">{{ discountText(row.discount) }}</td>
       <td v-if="section==='billing'"><dl v-if="Object.keys(row.usage||{}).length" class="billing-usage"><div v-for="field in usageFields(row)" :key="field.key"><dt>{{ field.label }}</dt><dd>{{ field.value }}</dd></div></dl><span v-else class="muted">{{ tr('历史记录未提供详细用量。') }}</span></td>
       <td class="numeric">¥ {{ money(section==='orders'?row.amount:row.cost) }}</td>
       <td v-if="section==='billing'" class="numeric" :class="{'text-danger':Number(row.balance_after)<0}">{{ row.balance_after==null?'—':'¥ '+money(row.balance_after) }}</td><td v-else><AppStatusBadge :tone="orderTone(String(row.status))">{{ label(String(row.status),orderLabels) }}</AppStatusBadge></td>
@@ -253,7 +348,23 @@ const editDialog=ref<InstanceType<typeof AppDialog>>()
 .billing-summary dt { color:var(--app-text-secondary); font-size:12px; }
 .billing-summary dd { margin:0; font-size:13px; font-weight:600; font-variant-numeric:tabular-nums; }
 
-.billing-identity { min-width:150px; white-space:nowrap; }
+.billing-views { align-self:flex-start; flex-shrink:0; margin-bottom:12px; }
+.billing-views button { min-height:36px; padding-inline:14px; }
+.billing-views button:focus-visible { outline:2px solid var(--app-accent); outline-offset:-3px; }
+.billing-views .is-active { font-weight:650; }
+.billing-party { min-width:10.75em; max-width:16em; white-space:normal; overflow-wrap:anywhere; }
+.billing-party small { display:block; color:var(--app-text-secondary); margin-top:3px; }
+.billing-category,.billing-discount { white-space:nowrap; }
+.account-records .monthly-panel :deep(.console-data-table) { min-width:0; }
+.monthly-panel .numeric { white-space:nowrap; }
+.monthly-panel input[type=search] { max-width:100%; }
+@media(max-width:767px) {
+ .monthly-panel .console-table-toolbar { align-items:flex-start; gap:8px; flex-wrap:wrap; }
+ .monthly-panel input[type=search] { width:100%; }
+ .billing-views button { min-height:44px; }
+ .account-records .console-filterbar > .billing-month { grid-column:1 / -1; }
+}
+.billing-identity { min-width:132px; white-space:nowrap; }
 .billing-identity strong { font-weight:500; }
 .billing-identity small { display:block; margin-top:3px; color:var(--app-text-secondary); font-size:11px; font-weight:400; }
 .billing-usage { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 12px; min-width:220px; margin:0; }

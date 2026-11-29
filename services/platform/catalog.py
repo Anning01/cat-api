@@ -73,6 +73,13 @@ def public_tariff(raw):
     return data
 
 
+def public_model_labels(name, alias, *, private_channel):
+    if private_channel:
+        name = re.sub('autodl', '', name, flags=re.I).strip(' -·/') if name else name
+        alias = alias.replace('-autodl', '') if alias else alias
+    return name, alias
+
+
 async def model_catalog():
     rows = await AiModelConfig.filter(scope="official", is_active=True).exclude(api_protocol="novelvids").order_by("id").values(
         "id","name","model","public_alias","created_at","image_model_type","video_model_type","api_protocol","task_type","task_types","pricing","supports_tool_calls","supports_json_output","supports_strict_output","text_api","concurrency","processing_options")
@@ -83,10 +90,7 @@ async def model_catalog():
         if not kinds:
             continue
         private_channel = row['api_protocol'] == 'autodl' or row['video_model_type'] == 'minimax_h3_autodl'
-        public_name = re.sub('autodl', '', row['name'], flags=re.I).strip(' -·/') if private_channel else row['name']
-        public_alias = row['public_alias']
-        if private_channel and public_alias:
-            public_alias = public_alias.replace('-autodl', '')
+        public_name, public_alias = public_model_labels(row['name'], row['public_alias'], private_channel=private_channel)
         models.append({
             "id": f"nv-{row['id']}", "name": public_name, "alias":public_alias, "kinds": kinds,
             "model_id":model_identifier(row),

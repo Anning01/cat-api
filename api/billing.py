@@ -9,7 +9,7 @@ from controllers.billing import billing_scope
 from models.usage_record import ModelUsageRecord
 from schemas.billing import ModelUsageRecordOut
 from services.billing.aggregation import summary
-from schemas.billing import StatementFilters, StatementOut, StatementPartiesOut, StatementQuery
+from schemas.billing import MonthlyStatementOut, MonthlyStatementQuery, StatementFilters, StatementOut, StatementPartiesOut, StatementQuery
 from services.billing.statements import billing_statements
 from utils.response_format import ResponseSchema
 
@@ -40,6 +40,20 @@ async def export(filters: Annotated[StatementFilters, Query()], ctx=Depends(stat
         headers={"Content-Disposition": 'attachment; filename="billing-statement.csv"', "Cache-Control": "no-store"})
 
 
+@router.get("/statements/by-model", response_model=ResponseSchema[MonthlyStatementOut])
+async def monthly_model_spend(response: Response, filters: Annotated[MonthlyStatementQuery, Query()], ctx=Depends(statement_admin)):
+    response.headers["Cache-Control"] = "no-store"
+    return ResponseSchema(data=await billing_statements.by_model(filters))
+
+
+@router.get("/mine/by-model", response_model=ResponseSchema[MonthlyStatementOut])
+async def personal_monthly_model_spend(response: Response, filters: Annotated[MonthlyStatementQuery, Query()], ctx=Depends(require_user)):
+    response.headers["Cache-Control"] = "no-store"
+    filters.account_user_id = ctx.user.id
+    filters.user_id = None
+    return ResponseSchema(data=await billing_statements.by_model(filters, personal=True))
+
+
 @router.get("/summary")
 async def billing_summary(novel_id: int | None = None, ctx=Depends(require_user)):
     return ResponseSchema(data=await summary(novel_id, account_user_id=billing_scope(ctx)))
@@ -50,7 +64,7 @@ async def personal_statements(response: Response, filters: Annotated[StatementQu
     response.headers['Cache-Control'] = 'no-store'
     filters.account_user_id = ctx.user.id
     filters.user_id = None
-    return ResponseSchema(data=await billing_statements.list(filters, filters.page, filters.page_size))
+    return ResponseSchema(data=await billing_statements.list(filters, filters.page, filters.page_size, personal_user_id=ctx.user.id))
 
 
 @router.get("/projects")

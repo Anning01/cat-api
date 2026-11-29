@@ -1,11 +1,12 @@
 """账单计费相关 schema。"""
 
+from calendar import monthrange
 from datetime import date
 from decimal import Decimal
 from typing import Literal, Optional
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from schemas._base import BaseResponse
 
@@ -70,9 +71,12 @@ class BillingProjectDetailOut(BaseModel):
     by_task_type: list[dict]
 
 
-class StatementFilters(BaseModel):
+class StatementUserFilters(BaseModel):
     account_user_id: int | None = Field(None, ge=1)
     user_id: int | None = Field(None, ge=1)
+
+
+class StatementFilters(StatementUserFilters):
     start_date: date | None = None
     end_date: date | None = None
     snapshot_id: int | None = Field(None, ge=0)
@@ -111,6 +115,10 @@ class StatementRowOut(BaseModel):
     novel_name: str | None
     usage_record_id: int | None
     billing_type: str | None
+    model_config_id: int | None
+    model_name: str | None
+    model: str | None
+    discount: str | None
     task_type: int | None
     task_status: int | None
     video_id: int | None
@@ -130,3 +138,35 @@ class StatementOut(BaseModel):
     pagination: dict[str, int]
     summary: StatementSummaryOut
     snapshot_id: int
+
+
+class MonthlyStatementQuery(StatementUserFilters):
+    month: str = Field(pattern=r'^[0-9]{4}-(0[1-9]|1[0-2])$', description='北京时间自然月 YYYY-MM')
+
+    @field_validator('month')
+    @classmethod
+    def validate_month(cls, value: str) -> str:
+        # The inclusive start and exclusive end must be representable in UTC.
+        if not '0001-02' <= value < '9999-12':
+            raise ValueError('month is out of range')
+        return value
+
+    def statement_filters(self) -> StatementFilters:
+        first = date.fromisoformat(self.month + '-01')
+        return StatementFilters(
+            account_user_id=self.account_user_id, user_id=self.user_id,
+            start_date=first, end_date=first.replace(day=monthrange(first.year, first.month)[1]),
+        )
+
+
+class MonthlyModelSpendOut(BaseModel):
+    model_config_id: int | None
+    model_name: str | None
+    model: str | None
+    total_cost: str
+    total_transactions: int
+
+
+class MonthlyStatementOut(BaseModel):
+    month: str
+    items: list[MonthlyModelSpendOut]

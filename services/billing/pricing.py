@@ -32,6 +32,17 @@ def _discount(pricing: dict | None) -> Decimal:
     return discount if discount > 0 else Decimal("1")
 
 
+def snapshot_discount(snapshot: dict | None) -> str | None:
+    """Report the applied multiplier only when a pricing snapshot survives."""
+    if not isinstance(snapshot, dict) or not snapshot:
+        return None
+    try:
+        rate = _discount(snapshot)
+        return str(rate) if rate.is_finite() else None
+    except InvalidOperation:
+        return None
+
+
 def normalize_token_usage(usage: dict | None) -> dict[str, int]:
     """归一化 token 用量键：兼容 prompt_tokens/completion_tokens 命名。"""
     if not isinstance(usage, dict):
