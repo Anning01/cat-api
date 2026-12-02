@@ -91,6 +91,8 @@ def _validate_video_pricing(pricing: dict, model_type, options=None) -> None:
             if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
                 raise HTTPException(status_code=400, detail=localized_message('视频参考分辨率档位 {p1} 的费用必须为非负数字', p1=f'{tier}'))
     model_key = str(model_type)
+    if model_key in {"jm_sd_25", "jm_sd_25_flash"}:
+        pricing["reference_video_rounding"] = "nearest_second"
     expected_unit = VIDEO_PRICING.get(model_key, {}).get("billing_unit", "token")
     billing_unit = pricing.get("billing_unit", "token")
     if expected_unit == "call":
@@ -294,13 +296,14 @@ class AiModelConfigController(CRUDBase[AiModelConfig, AiModelConfigCreate, AiMod
         return instance
 
     async def list_generation_capabilities(self) -> dict:
+        from services.video.sd25 import PRESETS
         from services.video_enhancement.contract import ENHANCEMENT_PRESET, RESOLUTION_SHORT_SIDE
         return {
             "image": {model.value: list(image_capabilities_for(model.value).clarities) for model in ImageModelTypeEnum},
             "image_pricing": IMAGE_PRICING,
             "image_protocols": {model.value: [protocol.value for protocol in protocols] for model, protocols in IMAGE_PROTOCOLS.items()},
             "video": {model.value: list(video_capabilities_for(model.value).resolutions) for model in VideoGenerationModelTypeEnum},
-            "video_protocols": video_protocol_options(),
+            "video_protocols": video_protocol_options(), "video_presets": PRESETS,
             "video_pricing": VIDEO_PRICING,
             "text_pricing": {model: {"type":"text", "currency":"CNY", **prices} for model, prices in LLM_PRICING.items()},
             "audio_recognition": {"base_url":"https://openspeech.bytedance.com/api/v3/auc/bigmodel",

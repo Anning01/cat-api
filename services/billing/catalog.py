@@ -23,6 +23,13 @@ IMAGE_PRICING = {
 }
 
 VIDEO_PRICING: dict[str, dict] = {
+    "jm_sd_25": {"type": "video", "currency": "CNY", "billing_unit": "second",
+        "reference_video_rounding": "nearest_second", "prices": {"720p": 0.35, "1080p": 0.80, "4k": 1.50},
+        "video_reference_prices": {"720p": 0.35, "1080p": 0.80, "4k": 1.50}},
+    "jm_sd_25_flash": {"type": "video", "currency": "CNY", "billing_unit": "second",
+        "reference_video_rounding": "nearest_second", "prices": {"480p": 0.17, "720p": 0.25},
+        "video_reference_prices": {"480p": 0.17, "720p": 0.25}},
+    "sd25_full": {"type": "video", "currency": "CNY", "billing_unit": "call", "prices": {"720p": 3.0}},
     "seedance_2_5_guangying_97": {"type": "video", "currency": "CNY", "billing_unit": "second", "prices": {"480p": 0.40, "720p": 0.50}},
     "seedance_2_5_guangying_fixed": {"type": "video", "currency": "CNY", "billing_unit": "call", "prices": {"720p": 5}},
     "muse_video": {"type": "video", "currency": "CNY", "billing_unit": "second", "prices": {}},

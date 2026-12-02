@@ -8,6 +8,8 @@ class ImageApiProtocol(StrEnum):
     openrouter_compatible = "openrouter_compatible"
     volcengine_ark = "volcengine_ark"
     novelvids = "novelvids"
+    sd25_metered = "sd25_metered"
+    sd25_flat = "sd25_flat"
     router_team = "router_team"
     openai_video = "openai_video"
     guangying_fixed = "guangying_fixed"

@@ -36,6 +36,7 @@ class VideoModelCapabilities:
     reference_audio_total_duration_max: int
     reference_audio_duration_min: int
     max_request_size_mb: int | None
+    reference_audio_without_output_toggle: bool = False
     supports_return_last_frame: bool = True
     system_audio_asset_scheme: str | None = None
     supports_audio_data_uri: bool = True
@@ -81,6 +82,7 @@ class VideoModelCapabilities:
             "duration_max": self.duration_max,
             "supports_auto_duration": self.supports_auto_duration,
             "supports_audio": self.supports_audio,
+            **({"reference_audio_without_output_toggle": True} if self.reference_audio_without_output_toggle else {}),
             "max_reference_images": self.max_reference_images,
             "max_reference_videos": self.max_reference_videos,
             "max_reference_audios": self.max_reference_audios,
@@ -383,6 +385,27 @@ CAPABILITIES[VideoGenerationModelTypeEnum.seedance_2_5_guangying_97] = replace(
     aspect_ratios=GUANGYING_97_RATIOS, aspect_ratios_by_mode={"reference": GUANGYING_97_RATIOS},
 )
 
+_JM_RATIOS = ("16:9", "9:16", "1:1", "4:3", "3:4", "21:9")
+_JM = replace(CAPABILITIES[VideoGenerationModelTypeEnum.seedance_2_5],
+    api_protocol=ImageApiProtocol.sd25_metered, resolutions=("720p", "1080p", "4k"),
+    default_aspect_ratio="16:9", aspect_ratios=_JM_RATIOS,
+    aspect_ratios_by_mode={mode: _JM_RATIOS for mode in GENERATION_MODES},
+    supports_auto_duration=False, supports_return_last_frame=False, output_formats=("mp4",),
+    reference_image_formats=("jpg", "jpeg", "png", "webp"), reference_video_formats=("mp4",),
+    reference_video_max_size_mb=60, reference_video_codecs=(), reference_video_audio_codecs=(),
+    reference_video_resolutions=(), reference_video_fps_min=0, reference_video_fps_max=1000,
+    reference_audio_duration_min=0, max_request_size_mb=None, supports_audio_data_uri=False,
+    supports_temporary_file_upload=True)
+CAPABILITIES[VideoGenerationModelTypeEnum.jm_sd_25] = _JM
+CAPABILITIES[VideoGenerationModelTypeEnum.jm_sd_25_flash] = replace(_JM, resolutions=("480p", "720p"),
+    max_reference_images=10, max_reference_videos=5, max_reference_audios=5)
+_FULL_RATIOS = ("16:9", "9:16", "21:9", "4:3", "3:4")
+CAPABILITIES[VideoGenerationModelTypeEnum.sd25_full] = replace(_JM, api_protocol=ImageApiProtocol.sd25_flat,
+    resolutions=("720p",), generation_modes=("reference",), aspect_ratios=_FULL_RATIOS,
+    aspect_ratios_by_mode={"reference": _FULL_RATIOS}, duration_min=5, supports_audio=False,
+    default_generate_audio=False, reference_audio_without_output_toggle=True, reference_image_max_size_mb=64, reference_video_max_size_mb=64,
+    reference_media_duration_min=0)
+
 PROTOCOL_CAPABILITIES = {
     ImageApiProtocol.unified_video: {
         model_type: replace(
@@ -436,6 +459,8 @@ def validate_protocol(model_type: str | VideoGenerationModelTypeEnum, protocol: 
 
 def protocol_options() -> dict[str, list[dict]]:
     labels = {
+        ImageApiProtocol.sd25_metered: "SD 2.5 按秒",
+        ImageApiProtocol.sd25_flat: "SD 2.5 按条",
         ImageApiProtocol.guangying_fixed: "光影 AI",
         ImageApiProtocol.router_team: "RouterTeam",
         ImageApiProtocol.openai_video: "OpenAI Videos",

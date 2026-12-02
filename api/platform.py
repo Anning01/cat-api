@@ -12,6 +12,7 @@ from services.platform.temporary_media import UploadSpec, issue_upload
 from schemas.platform_chat import ChatRequest, ResponsesRequest
 from schemas.platform_billing import PlatformReceiptOut, PlatformAccountOut
 from services.platform.receipts import call_receipt
+from services.platform.video_downloads import public_video_links, signed_video_file
 from services.platform.videos import VideoRequest, submit_video, video_status
 from services.platform.images import needs_pixel_client, ImageRequest, generate as generate_platform_image
 from services.platform.chat import complete
@@ -187,7 +188,7 @@ async def create_video(request: Request, response: Response, ctx: AuthContext = 
     job = await submit_video(ctx, body, idempotency_key)
     response.headers["X-Request-Id"] = job["id"]
     response.headers["Cache-Control"] = "no-store"
-    return job
+    return public_video_links(job, request)
 
 
 @developer_router.get("/videos/{identifier}", summary="查询视频生成状态及结果链接")
@@ -199,9 +200,12 @@ async def read_video(identifier: str, request: Request, response: Response, refr
     except ValueError:
         raise HTTPException(404, "视频请求不存在") from None
     job = await video_status(ctx, key=value, refresh=refresh) if by_key else await video_status(ctx, public_id=value, refresh=refresh)
-    if (job.get("metadata") or {}).get("url") == f"/v1/videos/{job['id']}/content":
-        job["metadata"]["url"] = str(request.url.replace(path=request.url.path.rsplit("/", 1)[0] + f"/{job['id']}/content", query=""))
-    return job
+    return public_video_links(job, request)
+
+
+@developer_router.api_route("/videos/{identifier}/file", methods=["GET", "HEAD"], include_in_schema=False)
+async def video_file(identifier: UUID, request: Request, expires: int, sig: Annotated[str, Query(pattern="^[a-f0-9]{64}$")]):
+    return await signed_video_file(identifier, expires, sig, request)
 
 
 @developer_router.head("/videos/{identifier}/content", summary="检查已完成的视频")

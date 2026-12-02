@@ -14,6 +14,7 @@ IMAGE_NAMES = {
     'gpt_image_2_6_sunburst':'gpt-image-2.6-sunburst', 'gpt_image_2_6_flare':'gpt-image-2.6-flare',
 }
 VIDEO_NAMES = {
+    "jm_sd_25": "jm-sd-2.5", "jm_sd_25_flash": "jm-sd-2.5-flash", "sd25_full": "sd-2.5-full",
     "muse_video": "muse-video",
     "grok_imagine_video_1_5": "grok-imagine-video-1.5",
     'seedance_2':'seedance-2.0', 'seedance_2_fast':'seedance-2.0-fast',

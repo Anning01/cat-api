@@ -106,7 +106,7 @@ async def admit(ctx, model, body, key, *, validate=chat_options, kind="text"):
                 alias = await eligible.filter(public_alias=model.lower().replace('minimax-h3','minimax-h3-autodl',1),
                     video_model_type='minimax_h3_autodl').first()
             candidates = ([{"id":alias.id,"task_type":alias.task_type,"task_types":alias.task_types}] if alias else
-                await eligible.filter(Q(name=model) | Q(model=model)).values("id", "task_type", "task_types"))
+                await eligible.exclude(api_protocol__in=["sd25_metered", "sd25_flat"]).filter(Q(name=model) | Q(model=model)).values("id", "task_type", "task_types"))
             kinds = {kind} if isinstance(kind, str) else set(kind)
             matched = [row["id"] for row in candidates if any(PUBLIC_KINDS.get(task) in kinds for task in
                                                                (row["task_types"] or [row["task_type"]]))]
@@ -141,9 +141,14 @@ async def admit(ctx, model, body, key, *, validate=chat_options, kind="text"):
         # Recheck after database waits. No receipt, charge or upstream submission
         # is created for work rejected by the deployment gate.
         require_accepting()
+        name, model_snapshot = config.name, config.model
+        if config.api_protocol in {"sd25_metered", "sd25_flat"}:
+            from utils.enums import VideoGenerationModelTypeEnum
+            name = VideoGenerationModelTypeEnum(config.video_model_type).nickname
+            model_snapshot = config.public_alias or f"nv-{config.id}"
         receipt = await PlatformCallReceipt.create(using_db=db, public_id=identifier, dedup_key=dedup,
             payload_hash=signature, account_user_id=ctx.user.id, user_id=ctx.user.id, api_key_id=ctx.platform_key_id, model_config_id=config.id,
-            model_name=config.name, model=config.model, pricing=rates)
+            model_name=name, model=model_snapshot, pricing=rates)
     return config, receipt
 
 

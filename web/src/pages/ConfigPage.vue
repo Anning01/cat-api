@@ -81,7 +81,7 @@ categories.push({
   taskTypes: [9], icon: Mic,
 })
 categories.push({ id: 'voice_design', get label() { return tr('音色设计') }, eyebrow: 'VOICE', get description() { return tr('根据描述生成试听音色，按生成音频实际秒数计费。') }, taskTypes: [12], icon: Mic })
-const VIDEO_MODEL_PRESETS: Record<VideoGenerationModelType, { baseUrl: string; model: string; protocol: ImageApiProtocol }> = {
+const VIDEO_MODEL_PRESETS: Partial<Record<VideoGenerationModelType, { baseUrl: string; model: string; protocol: ImageApiProtocol }>> = {
   muse_video: { baseUrl: 'https://api.router.team/v1', model: 'muse-video', protocol: 'router_team' },
   grok_imagine_video_1_5: { baseUrl: 'https://api.router.team/v1', model: 'grok-imagine-video-1.5', protocol: 'router_team' },
   openai_video: { baseUrl: '', model: '', protocol: 'openai_video' },
@@ -273,6 +273,8 @@ function taskLabel(value: number) {
 }
 
 function protocolLabel(value: ImageApiProtocol) {
+  if (value === 'sd25_metered') return tr('SD 2.5 按秒')
+  if (value === 'sd25_flat') return tr('SD 2.5 按条')
   if (value === 'router_team') return 'RouterTeam'
   if (value === 'guangying_fixed') return tr('光影 AI')
   if (value === 'novelvids') return tr('猫影开放平台')
@@ -286,8 +288,12 @@ function protocolLabel(value: ImageApiProtocol) {
   return tr('OpenAI 兼容')
 }
 
+function videoPreset(modelType: VideoGenerationModelType) {
+  return generationCapabilities.value.video_presets?.[modelType] || VIDEO_MODEL_PRESETS[modelType]
+}
+
 function videoProtocolFor(modelType: VideoGenerationModelType | ''): ImageApiProtocol {
-  return modelType ? VIDEO_MODEL_PRESETS[modelType].protocol : 'volcengine_ark'
+  return modelType ? videoPreset(modelType)?.protocol || 'volcengine_ark' : 'volcengine_ark'
 }
 
 const videoProtocolOptions = computed(() => {
@@ -299,6 +305,8 @@ const videoProtocolOptions = computed(() => {
 })
 const selectedVideoProtocol = computed(() => videoProtocolOptions.value.find(option => option.value === form.value.api_protocol))
 const selectedVideoProtocolHint = computed(() => {
+  if (form.value.api_protocol === 'sd25_metered') return tr('成片按秒计费，参考视频总时长四舍五入到整秒。')
+  if (form.value.api_protocol === 'sd25_flat') return tr('720p 按条计费，支持 5–30 秒。')
   if (form.value.api_protocol === 'router_team') return tr('填写 RouterTeam 创作中心 API Key，各分辨率按人民币每秒配置。')
   if (form.value.api_protocol === 'guangying_fixed') return isGuangying97.value
     ? tr('480p / 720p 按成片秒数计费，支持 4–30 秒，可参考图片和音频。')
@@ -442,7 +450,8 @@ function changeImageModelType() {
 
 function changeVideoModelType() {
   if (!form.value.video_model_type) return
-  const preset = VIDEO_MODEL_PRESETS[form.value.video_model_type]
+  const preset = videoPreset(form.value.video_model_type)
+  if (!preset) return
   if (form.value.api_protocol === 'novelvids' && videoProtocolOptions.value.some(option => option.value === form.value.api_protocol)) {
     applyVideoPricingPreset()
     return
@@ -456,7 +465,7 @@ function changeVideoModelType() {
 function selectVideoProtocol(value: string) {
   if (value === form.value.api_protocol) return
   form.value.api_protocol = value as ImageApiProtocol
-  const preset = form.value.video_model_type ? VIDEO_MODEL_PRESETS[form.value.video_model_type] : undefined
+  const preset = form.value.video_model_type ? videoPreset(form.value.video_model_type) : undefined
   form.value.base_url = preset?.protocol === value ? preset.baseUrl : ''
   form.value.model = preset?.protocol === value ? preset.model : ''
 }

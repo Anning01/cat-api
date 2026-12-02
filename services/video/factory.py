@@ -16,6 +16,7 @@ from services.video.base import BaseVideoGenerator
 from services.video.capabilities import capabilities_for
 from services.video.minimax import MiniMaxH3Generator
 from services.video.router_team import RouterTeamGenerator
+from services.video.sd25 import SD25Generator
 from services.video.seedance import SeedanceGenerator
 from services.video.unified import OpenAIVideoGenerator, UnifiedVideoGenerator
 from services.video.wan import Wan3Generator
@@ -76,6 +77,9 @@ class VideoGeneratorFactory:
 
 
 video_generator_factory = VideoGeneratorFactory({
+    VideoGenerationModelTypeEnum.jm_sd_25: VideoGeneratorAdapterSpec(SD25Generator, VideoModelTypeEnum.seedance),
+    VideoGenerationModelTypeEnum.jm_sd_25_flash: VideoGeneratorAdapterSpec(SD25Generator, VideoModelTypeEnum.seedance),
+    VideoGenerationModelTypeEnum.sd25_full: VideoGeneratorAdapterSpec(SD25Generator, VideoModelTypeEnum.seedance),
     VideoGenerationModelTypeEnum.muse_video: VideoGeneratorAdapterSpec(RouterTeamGenerator, VideoModelTypeEnum.muse),
     VideoGenerationModelTypeEnum.grok_imagine_video_1_5: VideoGeneratorAdapterSpec(RouterTeamGenerator, VideoModelTypeEnum.grok),
     VideoGenerationModelTypeEnum.openai_video: VideoGeneratorAdapterSpec(OpenAIVideoGenerator, VideoModelTypeEnum.sora2),

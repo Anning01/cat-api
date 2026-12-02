@@ -62,6 +62,8 @@ def public_tariff(raw):
         data["billing_unit"] = raw["billing_unit"]
     elif raw.get("type") == "video" and "billing_unit" not in raw:
         data["billing_unit"] = "token"
+    if raw.get("reference_video_rounding") == "nearest_second":
+        data["reference_video_rounding"] = "nearest_second"
     for k in ("prices","video_reference_prices"):
         if isinstance(raw.get(k), dict):
             data[k] = {str(tier):v for tier,v in raw[k].items() if number(v)}
@@ -91,6 +93,9 @@ async def model_catalog():
             continue
         private_channel = row['api_protocol'] == 'autodl' or row['video_model_type'] == 'minimax_h3_autodl'
         public_name, public_alias = public_model_labels(row['name'], row['public_alias'], private_channel=private_channel)
+        if row["api_protocol"] in {"sd25_metered", "sd25_flat"}:
+            from utils.enums import VideoGenerationModelTypeEnum
+            public_name = VideoGenerationModelTypeEnum(row["video_model_type"]).nickname
         models.append({
             "id": f"nv-{row['id']}", "name": public_name, "alias":public_alias, "kinds": kinds,
             "model_id":model_identifier(row),
@@ -98,7 +103,8 @@ async def model_catalog():
             "created": int(row["created_at"].timestamp()),
             "image_model_type": row["image_model_type"],
             "video_model_type": {"minimax_h3_autodl": "minimax_h3", "seedance_2_5_guangying_fixed": "seedance_2_5",
-                                 "seedance_2_5_guangying_97": "seedance_2_5"}.get(
+                                 "seedance_2_5_guangying_97": "seedance_2_5", "sd25_full": "seedance_2_5",
+                                 "jm_sd_25": "seedance_2_5", "jm_sd_25_flash": "seedance_2_5_flash"}.get(
                 row["video_model_type"], row["video_model_type"]),
             "reference_image_urls": bool(row["image_model_type"] and row["api_protocol"] in {"openai_compatible", "volcengine_ark", "openrouter_compatible"}),
             "pricing": public_tariff(row["pricing"]), "tool_calls": row["supports_tool_calls"],

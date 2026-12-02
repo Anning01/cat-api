@@ -78,6 +78,8 @@ class VideoRequest(BaseModel):
                     break
             if "aspect_ratio" in self.model_fields_set and self.aspect_ratio != ratio:
                 raise ValueError("size and aspect_ratio must agree")
+            if self.resolution.lower() == "4k" and resolution == "2160p":
+                resolution = "4k"
             if "resolution" in self.model_fields_set and self.resolution.lower() != resolution:
                 raise ValueError("size and resolution must agree")
             self.aspect_ratio, self.resolution = ratio, resolution
@@ -112,6 +114,12 @@ def video_options(config, body):
     return rates
 
 
+def http_invalid_reference(url):
+    from urllib.parse import urlsplit
+    parsed = urlsplit(url)
+    return parsed.port not in (None, 443) or bool(parsed.fragment) or len(url.encode()) > 4096
+
+
 def route_hash(config):
     return digest([config.base_url,config.api_protocol,config.model,config.video_model_type])
 
@@ -123,6 +131,20 @@ async def submit_video(ctx, request, key, *, image=None):
     if image:
         body["file_sha256"] = hashlib.sha256(image[1]).hexdigest()
     def validate(config, _):
+        if config.api_protocol in {"sd25_metered", "sd25_flat"}:
+            flat = config.api_protocol == "sd25_flat"
+            if (config.pricing or {}).get("billing_unit") != ("call" if flat else "second"):
+                raise HTTPException(422, "视频计费配置无效")
+            if not request._specified.intersection({"duration", "seconds"}):
+                request.duration = 5 if flat else 4
+            if not request._specified.intersection({"size", "aspect_ratio"}):
+                request.size, request.aspect_ratio = None, "16:9"
+            if request.resolution == "2160p" and request.size:
+                request.resolution = "4k"
+            if not request.prompt.strip() or (flat and len(request.prompt) > 20000):
+                raise HTTPException(422, "视频提示词长度无效")
+            if flat and any(http_invalid_reference(ref.url) for ref in request.references):
+                raise HTTPException(422, "参考素材需要标准 HTTPS 文件地址")
         if config.api_protocol == "router_team":
             caps = capabilities_for(config.video_model_type, config.api_protocol)
             if not request._specified.intersection({"aspect_ratio", "size"}):
@@ -249,13 +271,19 @@ async def submit_video(ctx, request, key, *, image=None):
         types = {kind:[r.url for r in refs if r.type==kind and r.role=="reference"] for kind in ("image","video","audio")}
         if image and config.api_protocol not in {"openai_video", "router_team"}:
             types["image"] = [await store_video_reference(ctx.user.id, image)]
+        if config.api_protocol == "sd25_metered" and types["video"]:
+            from services.video.sd25_references import prepare_metered_videos
+            caps = capabilities_for(config.video_model_type, config.api_protocol)
+            types["video"], seconds = await prepare_metered_videos(types["video"], config, caps)
+            job.inputs = {**job.inputs, "measured_reference_seconds": seconds}
+            await job.save(update_fields=["inputs"])
         provider_options = {}
         if config.api_protocol == "guangying_fixed":
             ordered_refs = [(ref.type, ref.url) for ref in refs]
             if image:
                 ordered_refs.extend(("image", url) for url in types["image"])
             provider_options["ordered_references"] = ordered_refs
-        if config.api_protocol in {"openai_video", "guangying_fixed", "router_team"}:
+        if config.api_protocol in {"openai_video", "guangying_fixed", "router_team", "sd25_metered", "sd25_flat"}:
             prompt = request.prompt
         with public_upstream(str(receipt.public_id), config.api_key):
             async with asyncio.timeout(CALL_TIMEOUT):
@@ -341,6 +369,8 @@ def measured(inputs, metadata, rates):
     if rates.get("billing_unit") != "second" and type(tokens) is int and tokens > 0:
         return {**usage,"video_tokens":tokens}
     inp = raw.get("input_video_duration") if isinstance(raw,dict) else None
+    if "measured_reference_seconds" in inputs:
+        inp = inputs["measured_reference_seconds"]
     if inputs["has_video_reference"] and not nonnegative(inp):
         return None
     return {**usage,"input_video_seconds":inp if inputs["has_video_reference"] else 0}
@@ -400,7 +430,9 @@ async def refresh_job(job, receipt, *, renew=False):
             return
         if status == TaskStatusEnum.completed:
             try:
-                if config.api_protocol == "openai_video" and metadata.get("protected_content"):
+                if config.api_protocol in {"sd25_metered", "sd25_flat"}:
+                    output = {"url": f"/v1/videos/{receipt.public_id}/file"}
+                elif config.api_protocol == "openai_video" and metadata.get("protected_content"):
                     output = {"url": f"/v1/videos/{receipt.public_id}/content"}
                 else:
                     output = {"url":media_url(result.get("url"))}

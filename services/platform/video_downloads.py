@@ -1,6 +1,8 @@
 """Stream completed artifacts. External storage never receives a channel credential."""
 import asyncio
 from ipaddress import ip_address
+import hmac
+import time
 import socket
 
 from fastapi import HTTPException, Response
@@ -26,6 +28,34 @@ async def public_destination(url):
     return target.copy_with(host=addresses[0][4][0]), {"Host": target.netloc.decode()}, {"sni_hostname": target.host}
 
 
+def file_signature(identifier, expires):
+    from services.platform.local_media import signature
+    return signature("GET", "video-result/" + str(identifier), expires, "")
+
+
+def public_video_links(job, request):
+    metadata = job.get("metadata") or {}
+    path = f"/v1/videos/{job['id']}"
+    if metadata.get("url") == path + "/file":
+        expires = int(time.time()) + 3600
+        metadata["url"] = str(request.url.replace(path=path + "/file", query="").include_query_params(
+            expires=expires, sig=file_signature(job["id"], expires)))
+    elif metadata.get("url") == path + "/content":
+        metadata["url"] = str(request.url.replace(path=path + "/content", query=""))
+    return job
+
+
+async def signed_video_file(identifier, expires, sig, request):
+    if expires <= time.time() or not hmac.compare_digest(file_signature(identifier, expires), sig):
+        raise HTTPException(403, "Video link expired or invalid")
+    receipt = await PlatformCallReceipt.get_or_none(public_id=identifier)
+    job = await PlatformVideoJob.get_or_none(receipt_id=receipt.id, status="completed") if receipt else None
+    path = f"/v1/videos/{identifier}/file"
+    if not job or (job.output or {}).get("url") != path:
+        raise HTTPException(404, "Video not found")
+    return await stream_content(receipt, job, path, request)
+
+
 async def download_video(ctx, identifier, request):
     result = await video_status(ctx, public_id=identifier, refresh=True)
     url = (result.get("metadata") or {}).get("url")
@@ -33,6 +63,11 @@ async def download_video(ctx, identifier, request):
         raise HTTPException(409, "Video is not ready")
     receipt = await PlatformCallReceipt.get(public_id=identifier, user_id=ctx.user.id)
     job = await PlatformVideoJob.get(receipt_id=receipt.id)
+    return await stream_content(receipt, job, url, request)
+
+
+async def stream_content(receipt, job, url, request):
+    identifier = receipt.public_id
     if not job.inputs.get("stream_content"):
         return RedirectResponse(url, status_code=307, headers={"Cache-Control": "no-store"})
 
@@ -44,6 +79,22 @@ async def download_video(ctx, identifier, request):
             raise HTTPException(409, "Original content channel is unavailable")
         url = _endpoint(config.base_url, receipt.provider_id) + "/content"
         headers["Authorization"] = "Bearer " + config.api_key
+    elif url == f"/v1/videos/{identifier}/file":
+        from services.video import get_generator
+        from services.video.base import VideoProviderError
+        config = await AiModelConfig.get_or_none(id=receipt.model_config_id, scope="official")
+        if not config or config.api_protocol not in {"sd25_metered", "sd25_flat"} or route_hash(config) != job.route_hash:
+            raise HTTPException(409, "Original content channel is unavailable")
+        try:
+            result = await get_generator(config).query(receipt.provider_id)
+        except VideoProviderError:
+            raise HTTPException(502, "Video content unavailable") from None
+        url = result.get("url")
+        if not url:
+            raise HTTPException(502, "Video content unavailable")
+        protected = result["metadata"].get("authenticated_download", False)
+        if protected:
+            headers["Authorization"] = "Bearer " + config.api_key
     suppress_signed_queries()
     client = httpx.AsyncClient(timeout=60, trust_env=False)
     try:
