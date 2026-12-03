@@ -670,7 +670,7 @@ onMounted(()=>{void load()})
       </ConsoleTable>
       <div v-else class="model-empty-state"><component :is="selectedCategory.icon" :size="28" aria-hidden="true"/><h3>{{ tr('还没有') }}{{ selectedCategory.label }}</h3><p>{{ selectedCategory.description }}</p><AppButton variant="primary" size="sm" @click="openCreate(selectedCategory.id)"><Plus :size="15"/>{{ tr('添加第一个配置') }}</AppButton></div>
     </section>
-    <AppDialog ref="configDialog" v-model="showCreate" class="model-editor-dialog" :title="editingSyncedPricing ? tr('编辑本地价格') : (isEditing ? tr('编辑') : tr('添加')) + selectedCategory.label" width="900px" guard-changes :show-close="!creating" :close-on-click-modal="!creating" :close-on-press-escape="!creating">
+    <AppDialog v-if="showCreate" ref="configDialog" v-model="showCreate" class="model-editor-dialog" :title="editingSyncedPricing ? tr('编辑本地价格') : (isEditing ? tr('编辑') : tr('添加')) + selectedCategory.label" width="900px" guard-changes :show-close="!creating" :close-on-click-modal="!creating" :close-on-press-escape="!creating">
       <form :id="reasoningControlId + '-form'" class="model-modal" autocomplete="off" @submit.prevent="saveConfig">
         <div v-if="!editingSyncedPricing" class="model-form-grid">
 

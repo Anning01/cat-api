@@ -59,3 +59,45 @@ it('saves suggested or custom reasoning values without restricting provider leve
       processing_options:{input_modalities:['text','image'],schema_in_prompt:undefined}}))
   } finally { wrapper.unmount() }
 })
+
+it('keeps the next model editable when the previous dialog delivers a late close event', async () => {
+  setLocale('zh')
+  vi.clearAllMocks()
+  const items = [1, 2].map(id => ({
+    id, name: '模型 ' + id, model: 'chat-' + id, api_protocol: 'openai_compatible' as const,
+    base_url: 'https://fixture.invalid', api_key: 'fixture', task_type: 7, task_types: [7],
+    concurrency: 1, is_active: true, supports_json_output: true, created_at: '', updated_at: '',
+  }))
+  vi.mocked(api.configs).mockResolvedValue({code: 0, message: '', data: {
+    items, pagination: {total: 2, page: 1, page_size: 100, pages: 1},
+  }})
+  vi.mocked(api.enums).mockResolvedValue({code: 0, message: '', data: {
+    task_status: [], asset_type: [], image_source: [], workflow_status: [],
+    ai_task_type: [{value: 7, label: '文本'}], video_model_type: [], image_model_type: [],
+  }})
+  vi.mocked(api.generationCapabilities).mockResolvedValue({code: 0, message: '', data: {image: {}, video: {}}})
+  vi.mocked(api.updateConfig).mockResolvedValue({code: 0, message: '', data: items[0]!})
+
+  const wrapper = mount(ConfigPage, {global: {plugins: [i18n]}})
+  const currentDialog = () => document.querySelector<HTMLDialogElement>('dialog.model-editor-dialog[open]')
+  try {
+    await flushPromises()
+    await wrapper.findAll('[aria-label="编辑配置"]')[0]!.trigger('click')
+    await flushPromises()
+    const previous = currentDialog()!
+    previous.querySelector('form')!.requestSubmit()
+    await flushPromises()
+    expect(api.updateConfig).toHaveBeenCalledWith(1, expect.objectContaining({model: 'chat-1'}))
+    expect(currentDialog()).toBeNull()
+
+    await wrapper.findAll('[aria-label="编辑配置"]')[1]!.trigger('click')
+    await flushPromises()
+    previous.dispatchEvent(new Event('close'))
+    await flushPromises()
+    const next = currentDialog()!
+    expect(next?.querySelector<HTMLInputElement>('[name="model-config-name"]')?.value).toBe('模型 2')
+    next.querySelector('form')!.requestSubmit()
+    await flushPromises()
+    expect(api.updateConfig).toHaveBeenLastCalledWith(2, expect.objectContaining({model: 'chat-2'}))
+  } finally { wrapper.unmount() }
+})
