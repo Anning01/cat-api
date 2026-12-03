@@ -545,6 +545,7 @@
     "最大输出 token": "Maximum output tokens",
     "留空按模型默认": "Leave empty for model default",
     "限制单次请求输出，避免 JSON 因达到 token 上限被截断。": "Limit output per request; ensure enough space to avoid truncated JSON.",
+    "提示词中包含 JSON Schema": "Include JSON Schema in the prompt",
     "结构化 JSON 输出": "Structured JSON output",
     "开启后发送 response_format=json_object；关闭后仅使用提示词约束 JSON。": "When enabled, sends response_format=json_object. Otherwise, JSON is requested through prompts only.",
     "多轮工具调用": "Multi-turn tool calling",

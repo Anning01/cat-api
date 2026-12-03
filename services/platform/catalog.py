@@ -116,6 +116,8 @@ async def model_catalog():
                if AiTaskTypeEnum.video_enhancement in task_types else {}),
         })
         public = models[-1]
+        if "text" in kinds:
+            public["schema_in_prompt"] = (row["processing_options"] or {}).get("schema_in_prompt") is True
         declared_inputs = (row["processing_options"] or {}).get("input_modalities")
         if "text" in kinds and isinstance(declared_inputs, list):
             public["text_input_modalities"] = ["text", *(m for m in ("image","video") if m in declared_inputs)]

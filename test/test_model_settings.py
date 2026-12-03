@@ -1,6 +1,8 @@
 import asyncio
 from copy import deepcopy
 
+import pytest
+
 from httpx import ASGITransport, AsyncClient
 
 from auth.deps import AuthContext, get_auth_context
@@ -64,5 +66,17 @@ async def test_public_catalog_reports_strict_output_for_studio_selection():
         base_url='https://vendor.invalid', api_key='fixture', is_active=True)
     catalog = await model_catalog()
     entry = next(row for row in catalog if row['id'] == f'nv-{model.id}')
+    assert entry['schema_in_prompt'] is False
+    await AiModelConfig.filter(id=model.id).update(supports_strict_output=False, processing_options={'schema_in_prompt': True})
+    updated = next(row for row in await model_catalog() if row['id'] == entry['id'])
+    assert updated['schema_in_prompt'] is True and updated['strict_output'] is False
     assert entry['strict_output'] is True
     assert entry['text_api'] == 'responses'
+
+
+def test_prompt_schema_capability_requires_boolean():
+    from pydantic import ValidationError
+    from schemas.config import AiModelConfigPatch
+
+    with pytest.raises(ValidationError, match="schema_in_prompt"):
+        AiModelConfigPatch(processing_options={"schema_in_prompt": "false"})

@@ -180,6 +180,7 @@ function loadVideoOptions(options?: Record<string, unknown>) {
   compatibleSeconds.value = (video?.seconds ?? [4,8,12]).join(', ')
   referenceInputs.value = [...(video?.reference_inputs ?? ['url','file'])]
 }
+const schemaInPrompt = ref(false)
 const visualInputs = ref<string[]>([])
 const processingOptions = ref<Record<string, unknown>>({})
 const enhancementResolutions = computed(() => generationCapabilities.value.media_processing?.resolutions || [])
@@ -349,6 +350,7 @@ watch(() => [form.value.base_url, form.value.api_key, form.value.api_protocol], 
 
 function openCreate(categoryId: ModelCategoryId = selectedCategoryId.value) {
   clearDiscovery()
+  schemaInPrompt.value = false
   visualInputs.value = []
   loadVideoOptions()
   editingSyncedPricing.value = false
@@ -424,6 +426,7 @@ function openEdit(item: AiModelConfig) {
     : { first_free: 1, price_per_image: 0 }
   videoRefPrices.value = item.pricing?.video_reference_prices ? { ...item.pricing.video_reference_prices } : {}
   enhancementPricing.value = (item.pricing?.tiers || []).map(tier => ({ ...tier }))
+  schemaInPrompt.value = item.processing_options?.schema_in_prompt === true
   visualInputs.value = Array.isArray(item.processing_options?.input_modalities) ? item.processing_options.input_modalities.filter((v): v is string => v === "image" || v === "video") : []
   processingOptions.value = { ...(item.processing_options || {}) }
   loadVideoOptions(item.processing_options ?? {})
@@ -569,7 +572,7 @@ async function saveConfig() {
     const payload = {
       ...form.value,
       api_protocol: form.value.api_protocol,
-      processing_options: form.value.api_protocol === 'openai_video' ? {video:{sizes:valuesFrom(compatibleSizes.value), seconds:valuesFrom(compatibleSeconds.value).map(Number), reference_inputs:referenceInputs.value}} : selectedCategoryId.value === 'enhancement' ? processingOptions.value : selectedCategoryId.value === 'llm' ? {...(isEditing.value ? processingOptions.value : {}), input_modalities:visualInputs.value.length ? ['text',...visualInputs.value] : undefined} : null,
+      processing_options: form.value.api_protocol === 'openai_video' ? {video:{sizes:valuesFrom(compatibleSizes.value), seconds:valuesFrom(compatibleSeconds.value).map(Number), reference_inputs:referenceInputs.value}} : selectedCategoryId.value === 'enhancement' ? processingOptions.value : selectedCategoryId.value === 'llm' ? {...(isEditing.value ? processingOptions.value : {}), schema_in_prompt:schemaInPrompt.value || undefined, input_modalities:visualInputs.value.length ? ['text',...visualInputs.value] : undefined} : null,
       task_type: taskTypes[0],
       task_types: taskTypes,
       max_context_characters: form.value.max_context_characters || null,
@@ -813,6 +816,10 @@ onMounted(()=>{void load()})
             <label class="capability-option">
               <span>{{ tr('严格结构化输出') }}</span>
               <input v-model="form.supports_strict_output" type="checkbox" role="switch" />
+            </label>
+            <label class="capability-option">
+              <span>{{ tr('提示词中包含 JSON Schema') }}</span>
+              <input v-model="schemaInPrompt" name="schema_in_prompt" type="checkbox" role="switch" />
             </label>
             <label class="capability-option">
               <span>{{ tr('多轮工具调用') }}</span>

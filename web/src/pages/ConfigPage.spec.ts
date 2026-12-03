@@ -34,6 +34,7 @@ it('saves suggested or custom reasoning values without restricting provider leve
   vi.clearAllMocks()
   vi.mocked(api.configs).mockResolvedValue({code:0,message:'',data:{items:[
     {id:1,name:'推理模型',task_type:7,task_types:[7],model:'chat',api_protocol:'openai_compatible',is_active:true,
+      processing_options:{schema_in_prompt:true,input_modalities:['text','image']},
       concurrency:1,supports_json_output:true,thinking:'enabled',reasoning_effort:null,
       base_url:'https://vendor.invalid',api_key:'fixture',pricing:{type:'text',currency:'CNY',input_price_per_1m:1,output_price_per_1m:2},created_at:'',updated_at:''},
   ],pagination:{total:1,page:1,page_size:100,pages:1}}})
@@ -46,11 +47,15 @@ it('saves suggested or custom reasoning values without restricting provider leve
     const form=document.body.querySelector<HTMLFormElement>('form.model-modal')!
     const thinking=form.querySelector<HTMLInputElement>('[name="model-thinking"]')!
     const effort=form.querySelector<HTMLInputElement>('[name="model-reasoning-effort"]')!
+    const schema = form.querySelector<HTMLInputElement>('[name="schema_in_prompt"]')!
+    expect(schema.checked).toBe(true)
+    schema.click()
     expect(thinking.value).toBe('enabled')
     thinking.value='low';thinking.dispatchEvent(new Event('input',{bubbles:true}))
     effort.value='provider-level';effort.dispatchEvent(new Event('input',{bubbles:true}))
     form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}))
     await flushPromises()
-    expect(api.updateConfig).toHaveBeenCalledWith(1,expect.objectContaining({thinking:'low',reasoning_effort:'provider-level'}))
+    expect(api.updateConfig).toHaveBeenCalledWith(1,expect.objectContaining({thinking:'low',reasoning_effort:'provider-level',
+      processing_options:{input_modalities:['text','image'],schema_in_prompt:undefined}}))
   } finally { wrapper.unmount() }
 })

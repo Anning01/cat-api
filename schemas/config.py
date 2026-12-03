@@ -1,6 +1,6 @@
 from typing import Literal, Optional
 
-from pydantic import BaseModel, Field, ConfigDict
+from pydantic import BaseModel, Field, ConfigDict, field_validator
 
 from schemas._base import BaseResponse
 from utils.enums import AiTaskTypeEnum, ImageModelTypeEnum, VideoGenerationModelTypeEnum
@@ -64,6 +64,13 @@ class AiModelConfigProperties(BaseModel):
         description="配置归属：平台模型配置",
     )
 
+
+    @field_validator("processing_options")
+    @classmethod
+    def validate_schema_in_prompt(cls, options):
+        if options and "schema_in_prompt" in options and not isinstance(options["schema_in_prompt"], bool):
+            raise ValueError("schema_in_prompt must be a boolean")
+        return options
 
 
 # --- 输入 Schema ---
