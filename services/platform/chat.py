@@ -8,6 +8,7 @@ from fastapi import HTTPException
 from fastapi.responses import StreamingResponse
 from openai import APIError, APIStatusError, AsyncOpenAI
 from auth.models import PlatformCallReceipt
+from services.platform.gemini_video import GeminiVideoClient, native_request, use_native_video
 from services.platform.calls import CALL_TIMEOUT, admit, finish, recover_measured, preserve_result
 from services.platform.http_contract import UpstreamResponseError, error_body, redact_secret, response_headers
 
@@ -144,7 +145,6 @@ async def complete(ctx, body, key, *, responses=False):
     client = None
     deadline = asyncio.get_running_loop().time() + CALL_TIMEOUT
     try:
-        client = provider_client(config)
         params["model"] = config.model
         params.setdefault("stream", False)
         limit_names = ("max_output_tokens",) if responses else ("max_tokens", "max_completion_tokens")
@@ -155,22 +155,32 @@ async def complete(ctx, body, key, *, responses=False):
             text_api="responses" if responses else "chat_completions")
         for name, value in defaults.items():
             params.setdefault(name, value)
-        extra = {name: params.pop(name) for name in (body.model_extra or {}) if name in params}
-        if 'thinking' in params:
-            extra['thinking'] = params.pop('thinking')
-        if extra:
-            params["extra_body"] = extra
         async with asyncio.timeout_at(deadline):
-            endpoint = client.responses if responses else client.chat.completions
-            raw_result = await endpoint.with_raw_response.create(**params)
-            if not body.stream and raw_result.http_response.json().get("error"):
+            if responses and use_native_video(config, params):
+                try:
+                    native = native_request(params)
+                except HTTPException:
+                    await PlatformCallReceipt.filter(id=receipt.id, state="submitted").update(state="rejected")
+                    raise
+                client = GeminiVideoClient(config, CALL_TIMEOUT)
+                raw = await client.create(native, body.stream, receipt.public_id)
+            else:
+                client = provider_client(config)
+                extra = {name: params.pop(name) for name in (body.model_extra or {}) if name in params}
+                if 'thinking' in params:
+                    extra['thinking'] = params.pop('thinking')
+                if extra:
+                    params["extra_body"] = extra
+                endpoint = client.responses if responses else client.chat.completions
+                raw_result = await endpoint.with_raw_response.create(**params)
+                raw = raw_result.http_response
+            if not body.stream and raw.json().get("error"):
                 await PlatformCallReceipt.filter(id=receipt.id, state="submitted").update(state="rejected")
-                raise UpstreamResponseError(raw_result.http_response, str(receipt.public_id), config.api_key)
+                raise UpstreamResponseError(raw, str(receipt.public_id), config.api_key)
         if body.stream:
-            response = ChatStream(client, raw_result.http_response, receipt, deadline, config.api_key, responses=responses)
+            response = ChatStream(client, raw, receipt, deadline, config.api_key, responses=responses)
             client = None  # Stream owns its transport until usage is collected.
             return response
-        raw = raw_result.http_response
         result = raw.json()
         if receipt.pricing.get("type") == "voice_design":
             from services.platform.voice_design import finish_voice
@@ -186,7 +196,7 @@ async def complete(ctx, body, key, *, responses=False):
         raise
     except Exception as exc:
         await mark_failure(receipt, exc)
-        if isinstance(exc, UpstreamResponseError):
+        if isinstance(exc, (HTTPException, UpstreamResponseError)):
             raise
         if isinstance(exc, APIStatusError):
             raise UpstreamResponseError(exc.response, str(receipt.public_id), config.api_key) from None
