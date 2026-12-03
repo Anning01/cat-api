@@ -132,17 +132,20 @@ def provider_url(lease):
     return bucket.sign("GET", lease.object_key, now, seconds)
 
 
-async def resolve_reference(user_id, value):
+async def resolve_reference(user_id, value, *, leases=None):
     if not isinstance(value, str) or not value.startswith(REF):
         return value
     lease = await StudioMediaLease.get_or_none(account_user_id=user_id, object_key=value[len(REF):],
                                                expires_epoch__gt=int(datetime.now(timezone.utc).timestamp()))
     if not lease:
         raise HTTPException(404, "临时素材不存在或已过期")
-    return provider_url(lease)
+    url = provider_url(lease)
+    if leases is not None:
+        leases[url] = lease
+    return url
 
 
-async def resolve_payload(user_id, value, field=""):
+async def resolve_payload(user_id, value, field="", *, leases=None):
     """Resolve private references only in media fields, never in prompts or other text."""
     if isinstance(value, dict):
         # Do not sign URLs inside user-defined tool schemas, metadata, or echoed text.
@@ -153,15 +156,15 @@ async def resolve_payload(user_id, value, field=""):
         for name, child in value.items():
             if name in containers or name.endswith("_url") or name.startswith(("ref_image_", "ref_audio_")) or name in {
                 "first_frame_image", "last_frame_image"} or (name == "url" and field in containers):
-                result[name] = await resolve_payload(user_id, child, name)
+                result[name] = await resolve_payload(user_id, child, name, leases=leases)
         return result
     if isinstance(value, list):
-        return [await resolve_payload(user_id, v, field) for v in value]
+        return [await resolve_payload(user_id, v, field, leases=leases) for v in value]
     if isinstance(value, str) and value.startswith(REF) and (
         field in {"url","image","image_url","video","audio","first_frame_image","last_frame_image","subject_reference"}
         or field.endswith("_url") or field.startswith(("ref_image_", "ref_audio_"))
     ):
-        return await resolve_reference(user_id, value)
+        return await resolve_reference(user_id, value, leases=leases)
     return value
 
 

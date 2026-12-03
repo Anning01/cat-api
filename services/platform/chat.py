@@ -138,7 +138,8 @@ def response_usage(usage):
 async def complete(ctx, body, key, *, responses=False):
     params = body.model_dump(mode="json", exclude_unset=True)
     from services.platform.temporary_media import resolve_payload
-    outgoing = await resolve_payload(ctx.user.id, params)
+    leases = {} if responses else None
+    outgoing = await resolve_payload(ctx.user.id, params, leases=leases)
     config, receipt = await admit(ctx, body.model, params, key, kind="text" if responses else ("text", "voice_design"))
     headers = {"X-Request-Id":str(receipt.public_id), "X-Cat-Request-Id":str(receipt.public_id), "Cache-Control":"no-store"}
     params = outgoing
@@ -157,13 +158,8 @@ async def complete(ctx, body, key, *, responses=False):
             params.setdefault(name, value)
         async with asyncio.timeout_at(deadline):
             if responses and use_native_video(config, params):
-                try:
-                    native = native_request(params)
-                except HTTPException:
-                    await PlatformCallReceipt.filter(id=receipt.id, state="submitted").update(state="rejected")
-                    raise
                 client = GeminiVideoClient(config, CALL_TIMEOUT)
-                raw = await client.create(native, body.stream, receipt.public_id)
+                raw = await client.create(native_request(params), body.stream, receipt.public_id, leases)
             else:
                 client = provider_client(config)
                 extra = {name: params.pop(name) for name in (body.model_extra or {}) if name in params}
@@ -191,11 +187,15 @@ async def complete(ctx, body, key, *, responses=False):
             await preserve_result(receipt, finish(receipt, response_usage(result.get("usage")) if responses else result.get("usage"), result.get("id")))
         from fastapi import Response
         return Response(raw.content, status_code=raw.status_code, headers=response_headers(raw, receipt.public_id, config.api_key))
-    except asyncio.CancelledError as exc:
-        await mark_failure(receipt, exc)
-        raise
-    except Exception as exc:
-        await mark_failure(receipt, exc)
+    except (Exception, asyncio.CancelledError) as exc:
+        if isinstance(client, GeminiVideoClient) and not client.submitted:
+            await PlatformCallReceipt.filter(id=receipt.id, state="submitted").update(state="rejected")
+        else:
+            await mark_failure(receipt, exc)
+        if isinstance(exc, asyncio.CancelledError):
+            raise
+        if isinstance(exc, HTTPException):
+            exc.headers = {**(exc.headers or {}), **headers}
         if isinstance(exc, (HTTPException, UpstreamResponseError)):
             raise
         if isinstance(exc, APIStatusError):
