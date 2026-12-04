@@ -15,7 +15,7 @@
 
 工作台可通过 `GET /v1/models` 读取可选的 `video_capabilities`。它描述该渠道通过统一视频任务接口实际开放的分辨率、画幅、生成方式、时长和素材限制。非空的 `duration_choices` 指定可选秒数，空数组表示使用 `duration_min` 到 `duration_max` 的整数范围。工作台按模型 ID 保存并刷新这份能力，已认识的旧模型在旧版目录中仍可使用本地定义。需要凭证下载成片的 OpenAI Videos 兼容渠道继续通过 `operations["videos.create"]` 提供 SDK 规格。
 
-MiniMax H3 标准渠道的模型 ID 是 `minimax-h3-standard`。通过 `POST /v1/videos` 提交，使用回执 ID 在 `GET /v1/videos/{id}` 查询。768p 支持 4–30 秒，1080p 支持 4–15 秒，各分辨率的上限见 `video_capabilities.duration_max_by_resolution`。参考图最多 9 张，可搭配最多 3 段、合计 15 秒的参考音频。按输入顺序使用 `@image1`、`@audio1` 引用。首尾帧须成对传入，且与普通参考素材互斥。大文件沿用素材预上传流程，平台自动选择上游传输格式，整单上限 256 MiB。既有优惠渠道继续使用 `minimax-h3-discount`。
+MiniMax H3 标准渠道的模型 ID 是 `minimax-h3-standard`。通过 `POST /v1/videos` 提交，使用回执 ID 在 `GET /v1/videos/{id}` 查询。768p 支持 4–30 秒，1080p 支持 4–15 秒，各分辨率的上限见 `video_capabilities.duration_max_by_resolution`。参考图最多 9 张，可搭配最多 3 段、合计 15 秒的参考音频。按输入顺序使用 `@image1`、`@audio1` 引用。首尾帧须成对传入，且与普通参考素材互斥。本地素材通过上传票据直接 PUT 到对象存储，生成接口只接收素材引用或 HTTPS 地址。上游凭签名地址直接读取文件。自托管磁盘模式下，全单文件均在本地且合计超过 16 MiB 时，平台直接流式提交 multipart，整单上限 256 MiB。既有优惠渠道继续使用 `minimax-h3-discount`。
 
 工作台成功同步后，应删除此前同步但本次已缺失/停用的配置；同步失败不得清理。首次同步和后续更新均按 `id` 合并，更新价格、能力、并发。
 

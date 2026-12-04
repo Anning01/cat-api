@@ -28,7 +28,7 @@ def duration(path):
     raise VideoProviderError("无法读取参考 MP4 视频时长")
 
 
-async def download(client, url, path, limit, *, label="参考视频"):
+async def download(client, url, path, limit):
     for _ in range(4):
         destination, headers, extensions = await public_destination(url)
         async with client.stream("GET", destination, headers=headers, extensions=extensions) as response:
@@ -42,10 +42,10 @@ async def download(client, url, path, limit, *, label="参考视频"):
                 async for chunk in response.aiter_bytes(65536):
                     size += len(chunk)
                     if size > limit:
-                        raise VideoProviderError(f"单个{label}超过大小限制")
+                        raise VideoProviderError("单个参考视频超过大小限制")
                     stream.write(chunk)
-            return response.headers.get("content-type", "").split(";")[0].lower()
-    raise VideoProviderError(f"无法读取{label}")
+            return
+    raise VideoProviderError("无法读取参考视频")
 
 
 async def prepare_metered_videos(urls, config, caps):

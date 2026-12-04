@@ -275,8 +275,12 @@ async def submit_video(ctx, request, key, *, image=None):
                 raise VideoProviderError(f"{REFERENCE_MEDIA_SIZE_MESSAGE}（{REFERENCE_MEDIA_SIZE_ERROR}）")
         from services.platform.temporary_media import resolve_reference
         from services.platform.video_uploads import store_video_reference
+        media_leases = {}
         for ref in refs:
-            ref.url = await resolve_reference(ctx.user.id, ref.url)
+            if config.api_protocol == "wenew":
+                ref.url = await resolve_reference(ctx.user.id, ref.url, leases=media_leases)
+            else:
+                ref.url = await resolve_reference(ctx.user.id, ref.url)
         frames = {r.role:r.url for r in refs if r.role!="reference"}
         types = {kind:[r.url for r in refs if r.type==kind and r.role=="reference"] for kind in ("image","video","audio")}
         if image and config.api_protocol not in {"openai_video", "router_team"}:
@@ -287,7 +291,7 @@ async def submit_video(ctx, request, key, *, image=None):
             types["video"], seconds = await prepare_metered_videos(types["video"], config, caps)
             job.inputs = {**job.inputs, "measured_reference_seconds": seconds}
             await job.save(update_fields=["inputs"])
-        provider_options = {}
+        provider_options = {"media_leases": media_leases} if config.api_protocol == "wenew" else {}
         if config.api_protocol == "guangying_fixed":
             ordered_refs = [(ref.type, ref.url) for ref in refs]
             if image:

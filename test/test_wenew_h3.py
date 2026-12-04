@@ -47,17 +47,26 @@ async def test_catalog_submit_replay_and_settle(sdk_api, model):
 
 
 @pytest.mark.parametrize("mode", ["reference", "keyframes"])
-async def test_large_files_and_multipart_overhead(sdk_api, model, monkeypatch, mode):
+async def test_local_large_files_and_multipart_overhead(sdk_api, model, monkeypatch, tmp_path, mode):
+    from auth.models import User
+    from config import settings
+    from services.platform import local_media, temporary_media
     from services.video import wenew
     sdk, state, _ = sdk_api
-    async def download(client, url, path, limit, *, label):
-        content = url.rsplit("/", 1)[-1].encode() * (7 * 1024**2)
-        assert len(content) <= limit
-        path.write_bytes(content)
-        return "image/png"
-    monkeypatch.setattr("services.video.sd25_references.download", download)
+    monkeypatch.setattr(settings, "OSS_PROVIDER", "local")
+    monkeypatch.setattr(settings, "PUBLIC_API_BASE_URL", "https://platform.example")
+    monkeypatch.setattr(local_media, "directory", lambda: tmp_path)
+    user = await User.get(username="sdk-client")
     roles = ["reference", "reference"] if mode == "reference" else ["first_frame","last_frame"]
-    refs = [{"type":"image", "role":role, "url":"https://cdn.example/"+letter} for role, letter in zip(roles, "AB")]
+    refs = []
+    size = 9 * 1024**2
+    for letter, role in zip("AB", roles):
+        lease, _, _ = await temporary_media.reserve(user.id, temporary_media.UploadSpec(
+            byte_length=size, content_md5="AAAAAAAAAAAAAAAAAAAAAA==", content_type="image/png"))
+        path = local_media.path_for(lease.object_key, lease.expires_epoch)
+        path.parent.mkdir(exist_ok=True, parents=True)
+        path.write_bytes(letter.encode() * size)
+        refs.append({"type":"image","role":role,"url":temporary_media.REF + lease.object_key})
     options = dict(model=model.public_alias, prompt="@image1", extra_body={"references":refs})
     await sdk.videos.create(**options)
     wire = state.seen[-1]
@@ -67,32 +76,32 @@ async def test_large_files_and_multipart_overhead(sdk_api, model, monkeypatch, m
     assert wire.content.count(b'name="images"; filename=') == (2 if mode=="reference" else 0)
     if mode=="keyframes":
         assert b'name="first_frame"; filename=' in wire.content and b'name="last_frame"; filename=' in wire.content
-    monkeypatch.setattr(wenew, "REQUEST_LIMIT", 14 * 1024**2)
+    monkeypatch.setattr(wenew, "REQUEST_LIMIT", 2 * size)
     with pytest.raises(APIStatusError) as exc:
         await sdk.videos.create(**options)
     assert "MiB" in str(exc.value) and len(state.seen) == 1
 
 
-async def test_audio_total_and_small_json_inputs(sdk_api, model, monkeypatch):
-    import wave
+async def test_large_oss_upload_is_url_only(sdk_api, model, monkeypatch):
+    from config import settings
+    from services.oss.temporary import TemporaryBucket
     sdk, state, _ = sdk_api
-    async def download(client, url, path, limit, *, label):
-        if url.endswith(".png"):
-            path.write_bytes(b"tiny")
-            return "image/png"
-        with wave.open(str(path), "wb") as output:
-            output.setparams((1, 1, 8000, 0, "NONE", "NONE"))
-            output.writeframes(bytes(8 * 8000))
-        return "audio/wav"
-    monkeypatch.setattr("services.video.sd25_references.download", download)
-    refs = [{"type":"image", "url":"https://cdn.example/i.png"}, {"type":"audio", "url":"https://cdn.example/a.wav"}]
-    options = dict(model=model.public_alias, prompt="@image1 @audio1", extra_body={"references":refs,"resolution":"1080p","duration":15})
-    task = await sdk.videos.create(**options)
-    body = json.loads(state.seen[-1].content)
-    assert body["images"] == ["data:image/png;base64,dGlueQ=="]
-    assert body["audios"][0].startswith("data:audio/wav;base64,") and body["prompt"] == "<Picture 1> <Audio 1>"
+    monkeypatch.setattr(settings, "OSS_PROVIDER", "aliyun")
+    monkeypatch.setattr("services.platform.temporary_media.bucket_config",
+                        lambda: TemporaryBucket("example", "cn-hangzhou", "test-access", "test-key"))
+    ticket = await sdk._client.post("https://platform.example/v1/media/uploads", headers=sdk.auth_headers,
+        json={"byte_length":21*1024**2, "content_type":"image/png","content_md5":"AAAAAAAAAAAAAAAAAAAAAA=="})
+    assert ticket.status_code == 200
+    assert ".aliyuncs.com/" in ticket.json()["upload_url"]
+    refs = [{"type":"image","url":ticket.json()["media_ref"]},{"type":"audio","url":"https://cdn.example/a.wav"}]
+    task = await sdk.videos.create(model=model.public_alias, prompt="@image1 @audio1",
+        extra_body={"references":refs,"resolution":"1080p","duration":15})
+    assert len(state.seen) == 1 and len(state.seen[0].content) < 2048
+    body = json.loads(state.seen[0].content)
+    assert body["images"][0].startswith("https://example.oss-cn-hangzhou.aliyuncs.com/")
+    assert body["audios"] == ["https://cdn.example/a.wav"] and body["prompt"] == "<Picture 1> <Audio 1>"
     assert (await PlatformCallReceipt.get(public_id=task.id)).video_hold == Decimal("0.75")
-    refs.append({"type":"audio", "url":"https://cdn.example/b.wav"})
-    with pytest.raises(APIStatusError) as exc:
-        await sdk.videos.create(**options)
-    assert "15 秒" in str(exc.value) and len(state.seen) == 1
+    with pytest.raises(APIStatusError):
+        await sdk.videos.create(model=model.public_alias, prompt="pan",extra_body={
+            "references":[{"type":"image","url":"data:image/png;base64,AA=="}]})
+    assert len(state.seen) == 1

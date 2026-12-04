@@ -1,18 +1,13 @@
 """MiniMax H3 standard channel, using the asynchronous Videos API."""
 import asyncio
-import base64
 from contextlib import ExitStack
 from decimal import Decimal, InvalidOperation
 import json
 import mimetypes
-from pathlib import Path
 import re
 import subprocess
-from tempfile import TemporaryDirectory
 
-import httpx
 
-from services.oss.temporary import suppress_signed_queries
 from services.video.base import VideoProviderError
 from services.video.capabilities import validate_selection
 from services.video.unified import UnifiedVideoGenerator
@@ -41,7 +36,8 @@ def audio_seconds(path):
 
 class WeNewH3Generator(UnifiedVideoGenerator):
     async def submit(self, prompt, duration=4, aspect_ratio="16:9", **kwargs):
-        from services.video.sd25_references import download
+        from services.platform import local_media
+        from services.platform.images import media_url
         mode = kwargs.get("generation_mode", "reference")
         selection = validate_selection("minimax_h3", api_protocol="wenew", generation_mode=mode,
             resolution=kwargs.get("resolution"), duration=duration, aspect_ratio=aspect_ratio,
@@ -66,51 +62,56 @@ class WeNewH3Generator(UnifiedVideoGenerator):
         fields = {"model": self.config.model, "prompt": prompt, "duration": selection.duration,
                   "resolution": selection.resolution, "aspect_ratio": aspect_ratio,
                   "client_task_id": str(kwargs["platform_request_key"])}
-        assets = []
-        binary_size = 0
-        encoded_size = 0
-        seconds = Decimal(0)
-        suppress_signed_queries()
-        with TemporaryDirectory(prefix="h3-media-") as tmp, ExitStack() as streams:
+        # The SDK sends leases or HTTPS URLs. For object storage, send only the signed URL,
+        # even for large assets. The provider reads the original bytes and validates audio duration.
+        leases = kwargs.get("media_leases") or {}
+        local_files = []
+        payload = fields.copy()
+        total = 0
+        audio_duration = Decimal(0)
+        for field, url in media:
             try:
-                async with httpx.AsyncClient(timeout=45, trust_env=False) as storage:
-                    for index, (field, url) in enumerate(media):
-                        path = Path(tmp) / str(index)
-                        audio = field == "audios"
-                        limit = min(50_000_000 if audio else 99_999_999, REQUEST_LIMIT - binary_size)
-                        mime = await download(storage, url, path, limit, label="参考素材")
-                        if mime in {"application/octet-stream", ""}:
-                            mime = mimetypes.guess_type(httpx.URL(url).path)[0] or ""
-                        if not (mime.startswith("audio/") if audio else mime in {"image/png", "image/jpeg", "image/webp"}):
-                            raise VideoProviderError("参考素材格式与类型不符")
-                        size = path.stat().st_size
-                        if not 0 < size <= limit:
-                            raise VideoProviderError("参考素材为空或超过大小限制")
-                        if audio:
-                            seconds += await asyncio.to_thread(audio_seconds, path)
-                            if seconds > 15:
-                                raise VideoProviderError("参考音频总时长不能超过 15 秒")
-                        binary_size += size
-                        encoded_size += 4 * ((size + 2) // 3)
-                        assets.append((field, mime, path))
-            except (OSError, TimeoutError, httpx.HTTPError, ValueError, KeyError):
-                raise VideoProviderError("无法读取参考素材，请检查文件地址") from None
-
-            payload = fields.copy()
-            if encoded_size <= JSON_LIMIT:
-                for field, mime, path in assets:
-                    value = f"data:{mime};base64," + base64.b64encode(path.read_bytes()).decode("ascii")
-                    if field in {"images", "audios"}:
-                        payload.setdefault(field, []).append(value)
-                    else:
-                        payload[field] = value
-                encoded_size = len(json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode())
-            if encoded_size > JSON_LIMIT:
-                files = [(field, (path.name + (mimetypes.guess_extension(mime) or ".bin"),
-                                  streams.enter_context(path.open("rb")), mime)) for field, mime, path in assets]
-                result = await self._request("POST", payload=fields, files=files, max_body_bytes=REQUEST_LIMIT)
+                media_url(url)
+            except ValueError:
+                raise VideoProviderError("请上传素材并使用 HTTPS 地址") from None
+            if field in {"images", "audios"}:
+                payload.setdefault(field, []).append(url)
             else:
-                result = await self._request("POST", payload=payload, max_body_bytes=JSON_LIMIT)
+                payload[field] = url
+            lease = leases.get(url)
+            if lease is None:
+                continue
+            audio = field == "audios"
+            mime = mimetypes.guess_type(lease.object_key)[0] or ""
+            allowed = mime.startswith("audio/") if audio else mime in {"image/png", "image/jpeg", "image/webp"}
+            if not allowed:
+                raise VideoProviderError("参考素材格式与类型不符")
+            total += lease.byte_length
+            limit = 50_000_000 if audio else 99_999_999
+            if not 0 < lease.byte_length <= limit or total > REQUEST_LIMIT:
+                raise VideoProviderError("参考素材超过大小限制")
+            if lease.bucket == local_media.LOCAL_BUCKET:
+                path = local_media.path_for(lease.object_key, lease.expires_epoch)
+                if audio:
+                    audio_duration += await asyncio.to_thread(audio_seconds, path)
+                    if audio_duration > 15:
+                        raise VideoProviderError("参考音频总时长不能超过 15 秒")
+                local_files.append((field, mime, path, lease.byte_length))
+
+        if total > JSON_LIMIT and len(local_files) == len(media):
+            # Local-storage installations already hold these bytes. Stream the files once,
+            # without a loopback download, Base64 expansion or changes to reference order.
+            with ExitStack() as stack:
+                files = []
+                for field, mime, path, expected_size in local_files:
+                    stream = stack.enter_context(path.open("rb"))
+                    if stream.seek(0, 2) != expected_size:
+                        raise VideoProviderError("参考素材大小与上传记录不符")
+                    stream.seek(0)
+                    files.append((field, (path.name, stream, mime)))
+                result = await self._request("POST", payload=fields, files=files, max_body_bytes=REQUEST_LIMIT)
+        else:
+            result = await self._request("POST", payload=payload, max_body_bytes=JSON_LIMIT)
         if result.get("error"):
             raise VideoProviderError("视频渠道拒绝了提交")
         task = result.get("id")
