@@ -75,6 +75,8 @@ admit 在同一事务里执行幂等、价格快照、余额与并发检查；�
 
 未知超时、连接中断、上游 5xx 不等于拒绝，保留原请求和供应商编号，进入 review 或继续按原编号查询。不得将 review 显示为可以自动重试的 failed。不自动重发提交；只有明确未受理或终态失败才能允许新请求。刷新恢复与多进程轮询须有数据库认领，不能重复计费。
 
+标准和原生视频生成接口在提交上游前按当前费率冻结预计费用。同一账户的所有 Key 和视频模型共享可用余额。可用余额不足返回 HTTP 402；冻结不产生消费流水。按次、按秒、按 token 的任务分别使用提交时的费率快照估算，参考视频时长未知时按模型支持的时长上限预留。成功后按实际用量结算一次，明确拒绝、失败或取消时释放冻结。提交结果不明时保留冻结待核对。
+
 现有 `GET /v1/requests/{id}` 回执格式保持不变：usage 保存真实供应商/服务端验证的用量；pricing 是受理快照；settlement.status 为 pending/review/not_charged/settled，只有 settled 有实际 amount。
 
 ASR 计划复用 compute_asr_cost：真实音频秒数 / 60 × 配置 price_per_minute × discount。增强计划复用 enhancement_cost：真实输出秒数 / 60 × 输出短边与帧率对应档位 × discount。按六位小数 HALF_UP。必须拒绝缺失/非有限/不正用量，不把缺测当免费或猜测计费。settle 增加两个显式类型分支及 task_type 映射，继续使用 measured→settling→completed 原子事务和 consume；未知类型不能落入文本计费。真实用量缺失保留 review。

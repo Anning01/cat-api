@@ -7,9 +7,11 @@ from uuid import uuid4
 
 import httpx
 from fastapi import HTTPException, Response
+from tortoise.transactions import in_transaction
 
 from auth.models import PlatformCallReceipt, PlatformVideoJob
 from models.config import AiModelConfig
+from services.balance import reserve_video
 from services.platform.access import authorize_model
 from services.platform.calls import CALL_TIMEOUT, admit, digest, preserve_result, settle, require_video_price, video_price_resolution
 from services.platform.http_contract import redact_secret, response_headers
@@ -206,13 +208,17 @@ def task_identifier(protocol, data, supplied=None):
 
 def accounting_inputs(body, protocol):
     parameters = body.get("parameters") or {}
-    content = body.get("content") or (body.get("input") or {}).get("media") or []
-    images = sum(item.get("type") in {"image", "image_url"} for item in content if isinstance(item, dict))
-    videos = any(item.get("type") in {"video", "video_url"} for item in content if isinstance(item, dict))
+    options = parameters if protocol == "dashscope" else body
+    content = (body.get("input") or {}).get("media") if protocol == "dashscope" else body.get("content")
+    media = [item.get("type") for item in content or [] if isinstance(item, dict)]
+    images = sum(kind in {"image", "image_url", "first_frame", "last_frame", "reference_image"} for kind in media)
+    videos = any(kind in {"video", "video_url", "reference_video"} for kind in media)
     images += sum(key.startswith("ref_image_") for key in body)
-    duration = body.get("duration", parameters.get("duration"))
+    duration = options.get("duration")
+    resolution = options.get("resolution")
     return {"native_protocol":protocol, "duration":duration if numeric(duration) else None,
-            "resolution":video_price_resolution(body.get("resolution", parameters.get("resolution"))) if body.get("resolution", parameters.get("resolution")) is not None else None, "fps":body.get("fps") if numeric(body.get("fps")) else None,
+            "resolution":video_price_resolution(resolution) if resolution is not None else None,
+            "fps":body.get("fps") if numeric(body.get("fps")) else None,
             "input_image_count":images, "has_video_reference":videos}
 
 
@@ -232,8 +238,17 @@ async def submit(ctx, protocol, body, *, model=None, key=None, incoming=None):
                 raise HTTPException(422, "draft_task 缺少任务 ID")
             await find_task(ctx, reference_id, [protocol])
     payload = await resolve_payload(ctx.user.id, body)
-    config, receipt = await admit(ctx, selector, {"protocol":protocol, "body":body, "native_task_id":identifier}, key or identifier,
-        validate=lambda c, _:validate_native(c, body, protocol), kind=PROTOCOLS[protocol][0])
+    inputs = accounting_inputs(body, protocol)
+    async with in_transaction():
+        config, receipt = await admit(ctx, selector, {"protocol":protocol, "body":body, "native_task_id":identifier}, key or identifier,
+            validate=lambda c, _:validate_native(c, body, protocol), kind=PROTOCOLS[protocol][0])
+        if PROTOCOLS[protocol][0] == "video":
+            from services.platform.videos import estimate_video_cost
+            from services.video.capabilities import capabilities_for
+            if not inputs["resolution"]:
+                inputs["resolution"] = (capabilities_for(config.video_model_type, protocol).default_resolution
+                    if config.video_model_type else next(iter(config.pricing["prices"])))
+            await reserve_video(receipt, estimate_video_cost(config, inputs))
     if protocol in {"volcengine_ark", "minimax", "dashscope"}:
         payload["model"] = config.model
     try:
@@ -250,11 +265,11 @@ async def submit(ctx, protocol, body, *, model=None, key=None, incoming=None):
             else:
                 task_id = task_identifier(protocol, data, identifier)
                 if isinstance(task_id, str) and task_id and len(task_id) <= 255:
-                    await PlatformCallReceipt.filter(id=receipt.id).update(state="processing", provider_id=task_id)
-                    inputs = accounting_inputs(body, protocol)
                     # IDs and billable quantities only: no prompts, transcripts or signed media URLs persist here.
-                    await PlatformVideoJob.create(receipt=receipt, route_hash=routing_hash(config), inputs=inputs,
-                        poll_after=int(time.time())+5)
+                    async with in_transaction():
+                        await PlatformCallReceipt.filter(id=receipt.id).update(state="processing", provider_id=task_id)
+                        await PlatformVideoJob.create(receipt=receipt, route_hash=routing_hash(config), inputs=inputs,
+                            poll_after=int(time.time())+5)
                 else:
                     await PlatformCallReceipt.filter(id=receipt.id).update(state="review")
         await preserve_result(receipt, track())
@@ -298,7 +313,7 @@ def result_status(protocol, data, response):
     state = str((values or {}).get("task_status", (values or {}).get("status", ""))).lower()
     if state in {"succeeded", "completed", "success"}:
         return "completed"
-    if state in {"failed", "error", "cancelled", "canceled", "expired", "unknown"}:
+    if state in {"failed", "error", "cancelled", "canceled", "expired"}:
         return "failed"
     return "processing" if state in {"queued", "pending", "running", "processing", "in_progress"} else "review"
 
@@ -344,18 +359,19 @@ async def account_result(job, receipt, data, response):
         if state == "review":
             await PlatformCallReceipt.filter(id=receipt.id, state="processing").update(state="review")
             return
+        pending = PlatformCallReceipt.filter(id=receipt.id, state__in=["processing", "review"])
         if state == "failed":
-            await PlatformVideoJob.filter(id=job.id).update(status="failed")
-            await PlatformCallReceipt.filter(id=receipt.id, state="processing").update(state="rejected")
+            async with in_transaction():
+                if await pending.update(state="rejected"):
+                    await PlatformVideoJob.filter(id=job.id).update(status="failed")
             return
         job.receipt = receipt
         usage = measurement(job, data)
-        await PlatformVideoJob.filter(id=job.id).update(status="completed", progress=100)
+        async with in_transaction():
+            if await pending.update(state="measured" if usage else "review", usage=usage):
+                await PlatformVideoJob.filter(id=job.id).update(status="completed", progress=100)
         if usage:
-            await PlatformCallReceipt.filter(id=receipt.id, state="processing").update(state="measured", usage=usage)
             await settle(receipt.id)
-        else:
-            await PlatformCallReceipt.filter(id=receipt.id, state="processing").update(state="review")
     await preserve_result(receipt, update())
 
 

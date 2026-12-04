@@ -286,3 +286,58 @@ async def test_workbench_h3_submit_recover_and_settle(sdk_api, audio, last_frame
     assert recovered.json()["metadata"]["url"] == result_url
     receipt = await sdk._client.get(base + "/requests/" + first.json()["id"], headers=headers)
     assert receipt.json()["settlement"]["amount"] == "0.800000"
+
+
+async def test_video_hold_blocks_parallel_submissions_across_models_and_releases_on_settlement(sdk_api):
+    import asyncio
+    from decimal import Decimal
+    from services.balance import get_balance
+    from services.platform.calls import settle
+    from controllers.user import user_controller
+
+    sdk, state, (_, _, video) = sdk_api
+    user = await User.get(username="sdk-client")
+    await UserWallet.filter(user_id=user.id).update(balance=Decimal("1"))
+    with pytest.raises(APIStatusError) as too_expensive:
+        await sdk.videos.create(model="official-video", prompt="pan")
+    assert too_expensive.value.status_code == 402 and not state.seen
+    assert not await PlatformCallReceipt.filter(user_id=user.id).exists()
+    video.pricing = {"type":"video", "billing_unit":"second", "prices":{"720p":0.25}}
+    await video.save()
+    other = await type(video).create(name="Second", model="other-video", task_type=4,
+        api_protocol=video.api_protocol, video_model_type=video.video_model_type, base_url=video.base_url,
+        api_key=video.api_key, is_active=True, pricing=video.pricing)
+    async def submit(model):
+        return await sdk.videos.create(model=f"nv-{model.id}", prompt="pan",
+                                       extra_headers={"Idempotency-Key":f"order-{model.id}"})
+    responses = await asyncio.gather(submit(video), submit(other), return_exceptions=True)
+    assert [e.status_code for e in responses if isinstance(e, APIStatusError)] == [402]
+    task, = [r for r in responses if not isinstance(r, Exception)]
+    receipt = await PlatformCallReceipt.get(public_id=task.id)
+    assert receipt.video_hold == 1 and len(state.seen) == 1 and await get_balance(user.id) == 0
+    assert (await user_controller.detail(user.id))["balance"] == 0
+    assert (await user_controller.list_users(1,10))["items"][0]["balance"] == 0
+    assert not await BalanceTransaction.filter(account_user_id=user.id).exists()
+    assert (await submit(video if receipt.model_config_id == video.id else other)).id == task.id
+    assert len(state.seen) == 1
+    state.failure = (200,b'{"status":"succeeded","duration":3,"content":{"video_url":"https://cdn.example/result.mp4"}}',{})
+    assert (await sdk.videos.retrieve(task.id)).status == "completed"
+    await settle(receipt.id)
+    assert await get_balance(user.id) == Decimal("0.25")
+    assert (await BalanceTransaction.get(account_user_id=user.id)).change_amount == Decimal("-0.75")
+
+
+async def test_video_hold_released_on_upstream_401_and_failed_job(sdk_api):
+    from services.balance import get_balance
+    sdk, state, (_, _, config) = sdk_api
+    user = await User.get(username="sdk-client")
+    state.failure = (401, b'{"error":{"message":"Invalid credentials"}}', {})
+    with pytest.raises(APIStatusError) as denied:
+        await sdk.videos.create(model="official-video", prompt="pan")
+    assert denied.value.status_code == 401 and await get_balance(user.id) == 20
+    state.failure = None
+    task = await sdk.videos.create(model="official-video", prompt="pan")
+    assert await get_balance(user.id) < 20
+    state.failure = (200, b'{"status":"failed","error":{"message":"generation failed"}}', {})
+    assert (await sdk.videos.retrieve(task.id)).status == "failed"
+    assert await get_balance(user.id) == 20 and not await BalanceTransaction.all().exists()

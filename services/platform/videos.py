@@ -17,7 +17,8 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator,
 from tortoise.transactions import in_transaction
 from auth.models import PlatformCallReceipt, PlatformVideoJob
 from models.config import AiModelConfig
-from services.billing.pricing import compute_input_image_cost, compute_video_cost
+from services.balance import reserve_video
+from services.billing.pricing import TOKENS_PER_SECOND, compute_input_image_cost, compute_video_cost
 from services.platform.calls import CALL_TIMEOUT, admit, digest, settle, require_video_price, video_price_resolution, request_keys
 from services.platform.images import media_url
 from services.platform.http_contract import UpstreamResponseError, public_upstream
@@ -246,6 +247,7 @@ async def submit_video(ctx, request, key, *, image=None):
             job = await PlatformVideoJob.create(receipt=receipt,route_hash=route_hash(config),inputs={
                 "duration":request.duration, "resolution":resolution, "stream_content":True, "input_image_count":int(image is not None) + len(frames) + len(types["image"]),
                 "has_video_reference":bool(types["video"]), "public_model":request.model, "size":request.size or video_size(request.resolution, request.aspect_ratio)})
+            await reserve_video(receipt, estimate_video_cost(config, job.inputs))
     except HTTPException as exc:
         if exc.status_code == 409 and (previous_job := await replay()):
             return previous_job
@@ -258,6 +260,7 @@ async def submit_video(ctx, request, key, *, image=None):
             return f"<{kind.title()} {number}>"
         return ("@音频" if kind=="audio" else "@视频") + number
     prompt = re.sub(r"@(audio|video)(\d+)", media_label, prompt)
+    sending = False
     try:
         if config.api_protocol == "autodl" and config.video_model_type == "minimax_h3_autodl":
             from services.platform.temporary_media import known_upload_bytes
@@ -287,7 +290,9 @@ async def submit_video(ctx, request, key, *, image=None):
             prompt = request.prompt
         with public_upstream(str(receipt.public_id), config.api_key):
             async with asyncio.timeout(CALL_TIMEOUT):
-                upstream_id = await get_generator(config).submit(prompt=prompt, **provider_options,
+                generator = get_generator(config)
+                sending = True
+                upstream_id = await generator.submit(prompt=prompt, **provider_options,
                     size=job.inputs["size"], reference_file=image, platform_request_key=receipt.public_id, duration=request.duration,
                     resolution=resolution, aspect_ratio=request.aspect_ratio, output_format="mp4", generate_audio=request.generate_audio,
                     return_last_frame=request.return_last_frame, generation_mode="keyframes" if frames else "reference",
@@ -297,7 +302,7 @@ async def submit_video(ctx, request, key, *, image=None):
             raise ValueError("missing upstream task")
         await PlatformCallReceipt.filter(id=receipt.id,state="submitted").update(provider_id=upstream_id,state="processing")
     except (Exception, asyncio.CancelledError) as exc:
-        definite = isinstance(exc, HTTPException) or (isinstance(exc,VideoProviderError) and not exc.submission_uncertain) or (
+        definite = not sending or isinstance(exc, HTTPException) or (isinstance(exc,VideoProviderError) and not exc.submission_uncertain) or (
             isinstance(exc,UpstreamResponseError) and exc.status < 500 and exc.status != 408)
         error = {}
         if definite:
@@ -374,6 +379,25 @@ def measured(inputs, metadata, rates):
     if inputs["has_video_reference"] and not nonnegative(inp):
         return None
     return {**usage,"input_video_seconds":inp if inputs["has_video_reference"] else 0}
+
+
+def estimate_video_cost(config, inputs):
+    rates = config.pricing
+    duration = inputs.get("duration")
+    reference_seconds = 0
+    if not duration or duration < 0 or inputs["has_video_reference"] or config.video_model_type == "muse_video":
+        caps = (capabilities_for(config.video_model_type, config.api_protocol) if config.video_model_type
+                else capabilities_for("seedance_2"))
+        duration = duration if duration and duration > 0 else caps.duration_max
+        if config.video_model_type == "muse_video":
+            # This channel can return a ten-second clip for a five-second order.
+            duration = max(duration, caps.duration_max)
+        if inputs["has_video_reference"]:
+            reference_seconds = caps.reference_video_total_duration_max
+    resolution = video_price_resolution(inputs["resolution"])
+    if rates.get("billing_unit") not in {"second", "call"} and resolution not in TOKENS_PER_SECOND:
+        raise HTTPException(422, "该分辨率缺少视频 token 用量估算")
+    return video_cost({**inputs, "seconds": duration, "input_video_seconds": reference_seconds}, rates)
 
 
 def video_cost(usage,rates):

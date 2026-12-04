@@ -266,3 +266,25 @@ async def test_zero_video_reference_rate_cannot_make_token_generation_free(nativ
  response=await client.post('/api/v3/contents/generations/tasks',json={'model':f'nv-{model.id}','resolution':'720p',
   'content':[{'type':'video_url','video_url':{'url':'https://cdn.example/ref.mp4'}}]})
  assert response.status_code==422 and not state.seen
+
+
+async def test_native_video_reserves_before_forwarding_and_releases_after_failure(native_api):
+    from decimal import Decimal
+    from services.balance import get_balance
+    client, state, user = native_api
+    model = await AiModelConfig.create(name='Native hold', task_type=4, api_protocol='dashscope', model='vendor',
+        base_url='https://native.example', api_key='fixture', is_active=True, concurrency=3,
+        pricing={'type':'video','billing_unit':'second','prices':{'720p':0.25}})
+    await UserWallet.filter(user_id=user.id).update(balance=1)
+    path = '/api/v1/services/aigc/video-generation/video-synthesis'
+    body = {'model':f'nv-{model.id}', 'duration':1, 'input':{'prompt':'pan'},
+            'parameters':{'duration':4, 'resolution':'720p'}}
+    state.submitted = {'output':{'task_id':'hold-task','task_status':'PENDING'}}
+    assert (await client.post(path,json=body)).status_code == 200
+    assert await get_balance(user.id) == Decimal(0)
+    assert (await client.post(path,json=body)).status_code == 402
+    assert len(state.seen) == 1
+    state.query = True
+    state.completed = {'output':{'task_id':'hold-task','task_status':'FAILED'}}
+    assert (await client.get('/api/v1/tasks/hold-task')).status_code == 200
+    assert await get_balance(user.id) == 1

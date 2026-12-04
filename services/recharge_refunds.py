@@ -7,6 +7,7 @@ from tortoise.timezone import now
 from tortoise.transactions import in_transaction
 
 from auth.models import BalanceTransaction, RechargeOrder, UserWallet
+from services.balance import held_video_amount
 from services.wechat_pay import WeChatPayError, wechat_pay_service
 
 
@@ -29,7 +30,7 @@ class RechargeRefundService:
                 account = await UserWallet.filter(user_id=order.account_user_id).select_for_update().first()
                 if account is None:
                     raise HTTPException(404, "充值目标账户不存在")
-                if account.balance < order.amount:
+                if account.balance - await held_video_amount(account.user_id) < order.amount:
                     raise HTTPException(400, "账户余额不足，不支持退款")
                 account.balance -= order.amount
                 await account.save(update_fields=["balance", "updated_at"])

@@ -1,9 +1,4 @@
-"""用户账户余额服务：充值、消费、欠费预检与流水。
-
-策略（D3）：任务提交前预检余额 > 0；任务完成后按计费流水金额原子扣减；
-并发下允许透支为负（欠费用户账户在管理端标红，禁止新任务）。
-计费/扣减是旁路副作用：消费失败只记日志，绝不打断生成主流程。
-"""
+"""Wallet ledger and available funds after outstanding video reservations."""
 
 from utils.messages import localized_message
 
@@ -11,12 +6,10 @@ import logging
 from decimal import Decimal, ROUND_HALF_UP
 
 from fastapi import HTTPException
-from tortoise.expressions import F
 from tortoise.functions import Sum
 from tortoise.transactions import in_transaction
 
-from auth.models import BalanceTransaction, User, UserWallet
-from config import settings
+from auth.models import BalanceTransaction, PlatformCallReceipt, User, UserWallet
 
 logger = logging.getLogger(__name__)
 
@@ -37,8 +30,33 @@ async def wallet(user_id: int):
     return row
 
 
+async def held_video_amount(user_id: int) -> Decimal:
+    amounts = await PlatformCallReceipt.filter(account_user_id=user_id, video_hold__not_isnull=True).exclude(
+        state__in=["completed", "rejected"]).values_list("video_hold", flat=True)
+    return sum(amounts, Decimal(0))
+
+
 async def get_balance(user_id: int) -> Decimal:
-    return (await wallet(user_id)).balance
+    async with in_transaction():
+        await wallet(user_id)
+        account = await UserWallet.filter(user_id=user_id).select_for_update().get()
+        return account.balance - await held_video_amount(user_id)
+
+
+async def reserve_video(receipt, estimate: Decimal) -> None:
+    """Called inside the receipt creation transaction, before contacting the provider."""
+    if not estimate.is_finite() or estimate <= 0:
+        raise HTTPException(422, "无法估算该视频的费用，请检查视频规格和费率")
+    available = await get_balance(receipt.account_user_id)
+    if available < estimate:
+        raise HTTPException(402, "可用余额不足以冻结本次视频预计费用，请充值")
+    # During a rolling upgrade the previous version can still have unreserved videos in flight.
+    legacy = await PlatformCallReceipt.filter(account_user_id=receipt.account_user_id, video_hold__isnull=True,
+        state__in=["submitted", "processing", "measured", "settling"]).exclude(id=receipt.id).values_list("pricing", flat=True)
+    if any(rates.get("type") == "video" for rates in legacy):
+        raise HTTPException(409, "旧版视频任务仍待结算，请稍后重试")
+    receipt.video_hold = estimate
+    await receipt.save(update_fields=["video_hold"])
 
 
 async def total_consumed(user_id: int | None = None) -> Decimal:
@@ -79,7 +97,8 @@ async def top_up(
             operator_user_id=operator_user_id,
             note=note or "余额充值",
         )
-    return account.balance
+        available = account.balance - await held_video_amount(user_id)
+    return available
 
 
 async def consume(

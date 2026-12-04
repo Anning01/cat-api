@@ -27,6 +27,7 @@ async def ensure_billing_integration_schema() -> None:
             "local_charge": "DECIMAL(18,6)",
             "settlement_status": "VARCHAR(16) NOT NULL DEFAULT 'legacy'",
         },
+        "account_call_receipts": {"video_hold": "DECIMAL(18,6)"},
         "platformcallreceipt": {"api_key_id": "INT"},
         "account_api_keys": {
             "encrypted_token": "TEXT",

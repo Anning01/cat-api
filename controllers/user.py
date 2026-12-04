@@ -6,13 +6,13 @@ from decimal import Decimal
 from weakref import WeakSet
 
 from fastapi import HTTPException
-from tortoise.expressions import Q, RawSQL, Subquery
-from tortoise.functions import Coalesce, Sum
+from tortoise.expressions import Q, RawSQL
+from tortoise.functions import Sum
 from tortoise.transactions import in_transaction
 
 from auth.security import hash_password
 from auth.models import User, UserWallet, UserAdminEvent, QilingIdentity, PlatformApiKey, UserSession
-from services.balance import total_consumed
+from services.balance import get_balance, total_consumed
 
 
 _sqlite_amount_connections = WeakSet()
@@ -31,7 +31,11 @@ class _SQLiteConsumed:
 
 async def _user_list_amounts():
     db = User._meta.db
-    balance = Coalesce("userwallets__balance", 0)
+    gross = "COALESCE((SELECT balance FROM userwallet WHERE user_id = users.id), '0')"
+    live_holds = ("FROM account_call_receipts WHERE account_user_id = users.id AND video_hold IS NOT NULL "
+                  "AND state NOT IN ('completed', 'rejected')")
+    held = f"COALESCE((SELECT SUM(video_hold) {live_holds}), 0)"
+    balance = RawSQL(f"({gross} - {held})")
     cost_sum = "-SUM(change_amount)"
     collation = ""
     if db.capabilities.dialect == "sqlite":
@@ -42,10 +46,12 @@ async def _user_list_amounts():
                 await connection._execute(connection._conn.create_aggregate, "cat_consumed", 1, _SQLiteConsumed)
                 await connection._execute(connection._conn.create_collation, "cat_decimal",
                                           lambda left, right: int(Decimal(left).compare(Decimal(right))))
+                await connection.create_function("cat_decimal_add", 2, lambda a, b: str(Decimal(a) + Decimal(b)))
                 _sqlite_amount_connections.add(connection)
         cost_sum = "cat_consumed(change_amount)"
         collation = " COLLATE cat_decimal"
-        balance = RawSQL("COALESCE((SELECT balance FROM userwallet WHERE user_id = users.id), '0')" + collation)
+        held_delta = f"COALESCE((SELECT cat_consumed(video_hold) {live_holds}), '0')"
+        balance = RawSQL(f"cat_decimal_add({gross}, {held_delta})" + collation)
     cost = (f"(SELECT COALESCE({cost_sum}, '0') FROM account_balance_transactions "
             "WHERE account_user_id = users.id AND type = 'consume')")
     return {"balance": balance, "total_cost": RawSQL(cost + collation)}
@@ -66,13 +72,12 @@ class UserController:
             base = base.filter(status=status)
         if role:
             base = base.filter(is_super_admin=role == "admin")
-        if balance_view == "negative":
-            base = base.filter(id__in=Subquery(UserWallet.filter(balance__lt=0).values("user_id")))
-        elif balance_view == "low":
-            base = base.filter(Q(id__in=Subquery(UserWallet.filter(balance__lte=10).values("user_id"))) |
-                               ~Q(id__in=Subquery(UserWallet.all().values("user_id"))))
-        total = await base.count()
         accounts = base.annotate(**await _user_list_amounts())
+        if balance_view == "negative":
+            accounts = accounts.filter(balance__lt="0")
+        elif balance_view == "low":
+            accounts = accounts.filter(balance__lte="10")
+        total = await accounts.count()
         ordering = (order_by,) if order_by in ("id", "-id") else (order_by, "-id")
         users = await accounts.order_by(*ordering).offset((page - 1) * page_size).limit(page_size)
         return {"items": [self.user_row(user, Decimal(user.balance), Decimal(user.total_cost)) for user in users],
@@ -87,9 +92,8 @@ class UserController:
 
     async def detail(self, user_id: int) -> dict:
         user = await self._get_user(user_id)
-        wallet = await UserWallet.get_or_none(user_id=user_id)
         session = await UserSession.filter(user_id=user_id, last_seen_at__not_isnull=True).order_by("-last_seen_at").first()
-        return {**self.user_row(user, wallet.balance if wallet else Decimal("0"), await self._user_total_cost(user_id)),
+        return {**self.user_row(user, await get_balance(user_id), await self._user_total_cost(user_id)),
                 "avatar_url": user.avatar_url,
                 "qiling_bound": await QilingIdentity.filter(user_id=user_id).exists(),
                 "active_key_count": await PlatformApiKey.filter(user_id=user_id, revoked_at__isnull=True).count(),
@@ -142,7 +146,7 @@ class UserController:
             "status": user.status,
             "created_at": user.created_at,
             "total_cost": await self._user_total_cost(user.id),
-            "balance": (await UserWallet.get_or_create(user_id=user.id))[0].balance,
+            "balance": await get_balance(user.id),
         }
 
     async def remove_user(self, user_id: int, operator_id: int) -> None:

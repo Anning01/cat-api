@@ -61,6 +61,9 @@ async def main():
             'ALTER TABLE account_api_keys DROP COLUMN allowed_model_ids; ALTER TABLE account_api_keys DROP COLUMN expires_at; ALTER TABLE account_api_keys DROP COLUMN encrypted_token;')
         await ensure_billing_integration_schema()
         await ensure_billing_integration_schema()
+        await Tortoise.get_connection('default').execute_script('ALTER TABLE account_call_receipts DROP COLUMN video_hold')
+        await ensure_billing_integration_schema()
+        await Tortoise.get_connection('default').execute_query('SELECT video_hold FROM account_call_receipts LIMIT 0')
         preserved = await PlatformApiKey.get(id=legacy['id'])
         assert preserved.allowed_model_ids is None and preserved.expires_at is None and preserved.encrypted_token is None
         user = await User.create(username='postgres-user')
@@ -162,7 +165,12 @@ async def main():
         async for context in fixture:
             await test_native_requests_responses_and_exactly_once_billing(context,'minimax',
                 '/v2/video_generation','/v2/query/video_generation/up-task',4)
-        print('PostgreSQL native task ownership and exactly-once billing passed.')
+        from test.test_sdk_contract import sdk_api
+        from test.test_video_gateway import test_video_hold_blocks_parallel_submissions_across_models_and_releases_on_settlement
+        patches.undo()
+        async for context in sdk_api.__wrapped__(patches):
+            await test_video_hold_blocks_parallel_submissions_across_models_and_releases_on_settlement(context)
+        print('PostgreSQL native settlement and concurrent cross-model video reservations passed.')
     finally:
         patches.undo()
         await Tortoise.close_connections()

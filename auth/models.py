@@ -250,6 +250,7 @@ class PlatformCallReceipt(AbstractBaseModel):
     model = fields.CharField(max_length=200)
     pricing = fields.JSONField()
     state = fields.CharField(max_length=16, db_index=True, default="submitted")
+    video_hold = fields.DecimalField(max_digits=18, decimal_places=6, null=True)
     provider_id = fields.CharField(max_length=255, null=True)
     usage = fields.JSONField(null=True, validators=[media_free_metadata])
     usage_record_id = fields.IntField(null=True)
