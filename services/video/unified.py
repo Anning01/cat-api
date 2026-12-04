@@ -97,6 +97,12 @@ class UnifiedVideoGenerator(BaseVideoGenerator):
             data = None
         if self.config.api_protocol == "novelvids" and not submitting and response.status_code == 404 and (task_id or "").startswith("req-"):
             return {"id":task_id, "status":"failed", "error":localized_message("平台没有此视频请求的受理记录")}
+        if self.config.api_protocol == "h3_standard" and response.status_code >= 400:
+            # Keep HTTP status and Cat traceability without forwarding private headers or error text.
+            status = response.status_code
+            safe = httpx.Response(status, json={"error": {"message": "视频渠道暂时不可用" if status >= 500 or status in (401,403) else "视频渠道未能处理请求"}})
+            check_upstream_response(safe)
+            raise VideoProviderError("视频渠道未能处理请求", submission_uncertain=submitting and (status >= 500 or status == 408))
         check_upstream_response(response)
         if response.status_code >= 400:
             raise VideoProviderError(public_provider_error(data, status_code=response.status_code,

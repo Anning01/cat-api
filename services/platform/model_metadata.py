@@ -5,7 +5,7 @@ from services.platform.model_aliases import IMAGE_NAMES, VIDEO_NAMES
 def model_identifier(row):
     if row.get("video_model_type") in {"jm_sd_25", "jm_sd_25_flash", "sd25_full"}:
         return VIDEO_NAMES[row["video_model_type"]]
-    if row.get('api_protocol') == 'wenew':
+    if row.get('api_protocol') == 'h3_standard':
         return 'minimax-h3'
     model = row['model']
     if row.get('video_model_type') == 'minimax_h3_autodl':

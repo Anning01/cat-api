@@ -110,7 +110,7 @@ def video_options(config, body):
     if mode=="reference" and (counts["image"] > caps.max_reference_images or counts["video"] > caps.max_reference_videos
                               or counts["audio"] > caps.max_reference_audios):
         raise HTTPException(422, "参考素材数量超过所选模型限制")
-    if config.api_protocol == "wenew":
+    if config.api_protocol == "h3_standard":
         if len(body["prompt"]) > 20000 or not body["prompt"].strip():
             raise HTTPException(422, "视频提示词须为 1–20000 个字符")
         if counts["audio"] and not counts["image"]:
@@ -129,7 +129,9 @@ def http_invalid_reference(url):
 
 
 def route_hash(config):
-    return digest([config.base_url,config.api_protocol,config.model,config.video_model_type])
+    from config import settings
+    protocol = settings.H3_STORAGE_PROTOCOL if config.api_protocol == "h3_standard" else config.api_protocol
+    return digest([config.base_url,protocol,config.model,config.video_model_type])
 
 
 async def submit_video(ctx, request, key, *, image=None):
@@ -175,7 +177,7 @@ async def submit_video(ctx, request, key, *, image=None):
             prompt_limit = 10000 if per_second else 20000
             if len(request.prompt) > prompt_limit:
                 raise HTTPException(422, f"光影提示词最多支持 {prompt_limit} 个字符")
-        if config.api_protocol in {"autodl", "wenew"} and not request._specified.intersection({"size", "resolution"}):
+        if config.api_protocol in {"autodl", "h3_standard"} and not request._specified.intersection({"size", "resolution"}):
             request.resolution = "768p"
             request.size = None
             if "aspect_ratio" not in request._specified:
@@ -238,8 +240,7 @@ async def submit_video(ctx, request, key, *, image=None):
         status = prior_job.status if prior_job else "queued"
         if previous.state in {"review","rejected"} and status!="completed":
             status="failed"
-        return {**video_object(previous, prior_job, status=status), "billing_status":previous.state,
-                "metadata":prior_job.output if prior_job else None}
+        return await stored_video_object(previous, prior_job, status)
 
     if previous_job := await replay():
         return previous_job
@@ -277,7 +278,7 @@ async def submit_video(ctx, request, key, *, image=None):
         from services.platform.video_uploads import store_video_reference
         media_leases = {}
         for ref in refs:
-            if config.api_protocol == "wenew":
+            if config.api_protocol == "h3_standard":
                 ref.url = await resolve_reference(ctx.user.id, ref.url, leases=media_leases)
             else:
                 ref.url = await resolve_reference(ctx.user.id, ref.url)
@@ -291,7 +292,7 @@ async def submit_video(ctx, request, key, *, image=None):
             types["video"], seconds = await prepare_metered_videos(types["video"], config, caps)
             job.inputs = {**job.inputs, "measured_reference_seconds": seconds}
             await job.save(update_fields=["inputs"])
-        provider_options = {"media_leases": media_leases} if config.api_protocol == "wenew" else {}
+        provider_options = {"media_leases": media_leases} if config.api_protocol == "h3_standard" else {}
         if config.api_protocol == "guangying_fixed":
             ordered_refs = [(ref.type, ref.url) for ref in refs]
             if image:
@@ -363,6 +364,21 @@ def video_object(receipt, job, *, status=None):
             "completed_at":int(job.updated_at.timestamp()) if job and state == "completed" else None,
             "seconds":str(inputs.get("duration", 4)), "size":inputs.get("size", "1280x720"),
             "error":(job.output or {}).get("error") if job and state == "failed" else None}
+
+
+async def stored_video_object(receipt, job, status):
+    item = video_object(receipt, job, status=status)
+    output = job.output if job else None
+    # Jobs settled by an older instance can still contain its original URL or error.
+    if output and await AiModelConfig.filter(id=receipt.model_config_id, api_protocol="h3_standard").exists():
+        if status == "completed":
+            output = {"url": f"/v1/videos/{receipt.public_id}/file",
+                      **({"duration": output["duration"]} if "duration" in output else {})}
+        elif status == "failed":
+            item["error"] = {"code": "video_generation_failed", "message": "视频生成失败，请凭平台请求编号查询"}
+            output = {"error": item["error"]}
+        item["model"] = "minimax-h3-standard" if item["model"] != f"nv-{receipt.model_config_id}" else item["model"]
+    return {**item, "metadata": output, "billing_status": receipt.state}
 
 
 def nonnegative(value):
@@ -465,7 +481,7 @@ async def refresh_job(job, receipt, *, renew=False):
             return
         if status == TaskStatusEnum.completed:
             try:
-                if config.api_protocol in {"sd25_metered", "sd25_flat"}:
+                if config.api_protocol in {"sd25_metered", "sd25_flat", "h3_standard"}:
                     output = {"url": f"/v1/videos/{receipt.public_id}/file"}
                 elif config.api_protocol == "openai_video" and metadata.get("protected_content"):
                     output = {"url": f"/v1/videos/{receipt.public_id}/content"}
@@ -536,7 +552,7 @@ async def video_status(ctx, public_id=None, key=None, *, refresh=False):
         await job.refresh_from_db()
         await receipt.refresh_from_db()
     status = "failed" if job.status!="completed" and receipt.state in {"review","rejected"} else job.status
-    return {**video_object(receipt, job, status=status), "metadata":job.output, "billing_status":receipt.state}
+    return await stored_video_object(receipt, job, status)
 
 
 async def reconcile_videos():

@@ -141,9 +141,9 @@ async def model_catalog():
             from services.video.capabilities import CAPABILITIES
             from services.platform.videos import video_size
             caps = CAPABILITIES.get(row["video_model_type"])
-            if row["api_protocol"] == "wenew":
+            if row["api_protocol"] == "h3_standard":
                 from services.video.capabilities import capabilities_for
-                caps = capabilities_for(row["video_model_type"], "wenew")
+                caps = capabilities_for(row["video_model_type"], "h3_standard")
                 public["name"] = "MiniMax H3 · 标准渠道"
             if caps:
                 prices = public["pricing"].get("prices", {})

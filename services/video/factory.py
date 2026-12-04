@@ -19,7 +19,7 @@ from services.video.router_team import RouterTeamGenerator
 from services.video.sd25 import SD25Generator
 from services.video.seedance import SeedanceGenerator
 from services.video.unified import OpenAIVideoGenerator, UnifiedVideoGenerator
-from services.video.wenew import WeNewH3Generator
+from services.video.h3_standard import StandardH3Generator
 from services.video.wan import Wan3Generator
 from utils.enums import VideoGenerationModelTypeEnum, VideoModelTypeEnum
 from utils.image_protocol import ImageApiProtocol
@@ -114,4 +114,4 @@ video_generator_factory = VideoGeneratorFactory({
     VideoGenerationModelTypeEnum.wan_3: VideoGeneratorAdapterSpec(
         Wan3Generator, VideoModelTypeEnum.wan
     ),
-}, protocol_registry={ImageApiProtocol.wenew: WeNewH3Generator, ImageApiProtocol.unified_video: UnifiedVideoGenerator, ImageApiProtocol.novelvids: UnifiedVideoGenerator})
+}, protocol_registry={ImageApiProtocol.h3_standard: StandardH3Generator, ImageApiProtocol.unified_video: UnifiedVideoGenerator, ImageApiProtocol.novelvids: UnifiedVideoGenerator})

@@ -1,4 +1,6 @@
 {
+  "留空保留现有配置": "Leave blank to keep the current configuration",
+  "标准渠道": "Standard channel",
   "使用 /v1/videos 提交和查询任务，按成片秒数计费。": "Use /v1/videos to submit and retrieve jobs. Billing is per output second.",
   "原价": "Original price",
   "折后价": "Discounted price",

@@ -1,8 +1,21 @@
 from tortoise import fields
 
+from config import settings
 from models._base import AbstractBaseModel
 from utils.enums import AiTaskTypeEnum
 from utils.image_protocol import ImageApiProtocol
+
+
+class ChannelProtocolField(fields.CharField):
+    def to_python_value(self, value):
+        if value == settings.H3_STORAGE_PROTOCOL:
+            return "h3_standard"
+        return super().to_python_value(value)
+
+    def to_db_value(self, value, instance):
+        if value == "h3_standard":
+            value = settings.H3_STORAGE_PROTOCOL
+        return super().to_db_value(value, instance)
 
 
 class AiModelConfig(AbstractBaseModel):
@@ -33,7 +46,7 @@ class AiModelConfig(AbstractBaseModel):
         max_length=200,
         description="模型名称",
     )
-    api_protocol = fields.CharField(
+    api_protocol = ChannelProtocolField(
         max_length=40,
         default=ImageApiProtocol.openai_compatible.value,
         description="接口协议，生图任务用于选择供应商请求适配器",

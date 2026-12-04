@@ -143,6 +143,8 @@ function configTaskTypes(item: AiModelConfig) {
 
 const selectedCategory = computed(() => categories.find(item => item.id === selectedCategoryId.value) ?? categories[0])
 const isEditing = computed(() => editingConfigId.value !== null)
+const preserveChannel = computed(() => isEditing.value && form.value.api_protocol === 'h3_standard'
+  && configs.value.some(item => item.id === editingConfigId.value && item.api_protocol === 'h3_standard'))
 const selectedConfigs = computed(() => configs.value.filter(item => configTaskTypes(item).some(value => selectedCategory.value.taskTypes.includes(value))))
 const taskOptions = computed(() => selectedCategory.value.taskTypes.map(value => ({
   value: String(value),
@@ -237,7 +239,7 @@ const selectedVideoPricingPreset = computed(() => (
 const isGuangying97 = computed(() => form.value.video_model_type === 'seedance_2_5_guangying_97')
 const isPerCallVideo = computed(() => selectedCategoryId.value === 'video'
   && (editingSyncedPricing.value ? syncedVideoBillingUnit.value : selectedVideoPricingPreset.value?.billing_unit) === 'call')
-const outputOnlyVideo = computed(() => isGuangying97.value || ['router_team', 'wenew'].includes(form.value.api_protocol))
+const outputOnlyVideo = computed(() => isGuangying97.value || ['router_team', 'h3_standard'].includes(form.value.api_protocol))
 const isSecondBillingVideo = computed(() => (
   selectedCategoryId.value === 'video'
   && (editingSyncedPricing.value ? syncedVideoBillingUnit.value : selectedVideoPricingPreset.value?.billing_unit) === 'second'
@@ -281,7 +283,7 @@ function protocolLabel(value: ImageApiProtocol) {
   if (value === 'novelvids') return tr('猫影开放平台')
   if (value === 'volcengine_mediakit') return 'AI MediaKit'
   if (value === 'openai_video') return 'OpenAI Videos'
-  if (value === 'wenew') return 'WeNew H3'
+  if (value === 'h3_standard') return 'MiniMax H3 标准渠道'
   if (value === 'autodl') return 'AutoDL ComfyUI'
   if (value === 'minimax') return tr('MiniMax 官方')
   if (value === 'dashscope') return tr('阿里云百炼 DashScope')
@@ -307,7 +309,7 @@ const videoProtocolOptions = computed(() => {
 })
 const selectedVideoProtocol = computed(() => videoProtocolOptions.value.find(option => option.value === form.value.api_protocol))
 const selectedVideoProtocolHint = computed(() => {
-  if (form.value.api_protocol === 'wenew') return tr('使用 /v1/videos 提交和查询任务，按成片秒数计费。')
+  if (form.value.api_protocol === 'h3_standard') return tr('使用 /v1/videos 提交和查询任务，按成片秒数计费。')
   if (form.value.api_protocol === 'sd25_metered') return tr('成片按秒计费，参考视频总时长四舍五入到整秒。')
   if (form.value.api_protocol === 'sd25_flat') return tr('720p 按条计费，支持 5–30 秒。')
   if (form.value.api_protocol === 'router_team') return tr('填写 RouterTeam 创作中心 API Key，各分辨率按人民币每秒配置。')
@@ -471,13 +473,13 @@ function selectVideoProtocol(value: string) {
   if (value === form.value.api_protocol) return
   const previous = form.value.api_protocol
   form.value.api_protocol = value as ImageApiProtocol
-  if (value === 'wenew') {
-    form.value.base_url = 'https://api.wenew.tv/v1'
-    form.value.model = 'h3_video'
+  if (value === 'h3_standard') {
+    form.value.base_url = ''
+    form.value.model = ''
     tierPrices.value = { '768p': 0.04, '1080p': 0.05 }
     return
   }
-  if (previous === 'wenew') applyVideoPricingPreset()
+  if (previous === 'h3_standard') applyVideoPricingPreset()
   const preset = form.value.video_model_type ? videoPreset(form.value.video_model_type) : undefined
   form.value.base_url = preset?.protocol === value ? preset.baseUrl : ''
   form.value.model = preset?.protocol === value ? preset.model : ''
@@ -582,6 +584,9 @@ async function saveConfig() {
     const payload = {
       ...form.value,
       api_protocol: form.value.api_protocol,
+      base_url: preserveChannel.value && !form.value.base_url ? undefined : form.value.base_url,
+      api_key: preserveChannel.value && !form.value.api_key ? undefined : form.value.api_key,
+      model: preserveChannel.value && !form.value.model ? undefined : form.value.model,
       processing_options: form.value.api_protocol === 'openai_video' ? {video:{sizes:valuesFrom(compatibleSizes.value), seconds:valuesFrom(compatibleSeconds.value).map(Number), reference_inputs:referenceInputs.value}} : selectedCategoryId.value === 'enhancement' ? processingOptions.value : selectedCategoryId.value === 'llm' ? {...(isEditing.value ? processingOptions.value : {}), schema_in_prompt:schemaInPrompt.value || undefined, input_modalities:visualInputs.value.length ? ['text',...visualInputs.value] : undefined} : null,
       task_type: taskTypes[0],
       task_types: taskTypes,
@@ -670,8 +675,8 @@ onMounted(()=>{void load()})
       <ConsoleTable v-else-if="selectedConfigs.length" class="model-config-list" :caption="tr('模型配置列表')">
         <thead><tr><th scope="col">{{ tr('模型名称') }}</th><th scope="col">{{ tr('能力与协议') }}</th><th scope="col">{{ tr('计费价格') }}</th><th scope="col" class="numeric">{{ tr('并发') }}</th><th scope="col">{{ tr('状态') }}</th><th scope="col" class="row-actions">{{ tr('操作') }}</th></tr></thead>
         <tbody><tr v-for="item in selectedConfigs" :key="item.id" class="model-config-row">
-          <th scope="row"><div class="config-identity"><AppIconTile :tone="iconTone(selectedCategory.id)" size="sm"><component :is="selectedCategory.icon" :size="18"/></AppIconTile><div><div class="config-name"><strong>{{ item.name }}</strong><span v-if="item.pricing?.discount&&item.pricing.discount<1" class="config-discount">{{ tr('{p0} 折',{p0:getDiscountRate(item.pricing.discount)}) }}</span></div><code>{{ item.model||tr('未设置模型名称') }}</code><small>{{ item.public_alias||'#'+item.id }}</small></div></div></th>
-          <td><div class="config-capabilities"><span>{{ configTaskTypes(item).filter(taskType=>selectedCategory.taskTypes.includes(taskType)).map(taskLabel).join(' · ') }}</span><small>{{ protocolLabel(item.api_protocol) }}<template v-if="selectedCategory.id==='llm'"> · {{ item.supports_json_output?tr('JSON 格式化'):tr('提示词 JSON') }}</template><template v-if="selectedCategory.id==='image'"> · {{ imageModelTypes.find(type=>type.value===item.image_model_type)?.label||tr('未选择受支持类型') }}</template><template v-if="selectedCategory.id==='video'"> · {{ videoModelTypes.find(type=>type.value===item.video_model_type)?.label||tr('未选择受支持类型') }}</template></small></div></td>
+          <th scope="row"><div class="config-identity"><AppIconTile :tone="iconTone(selectedCategory.id)" size="sm"><component :is="selectedCategory.icon" :size="18"/></AppIconTile><div><div class="config-name"><strong>{{ item.name }}</strong><span v-if="item.pricing?.discount&&item.pricing.discount<1" class="config-discount">{{ tr('{p0} 折',{p0:getDiscountRate(item.pricing.discount)}) }}</span></div><template v-if="item.api_protocol === 'h3_standard'"><code>{{ item.public_alias || '#'+item.id }}</code></template><template v-else><code>{{ item.model||tr('未设置模型名称') }}</code><small>{{ item.public_alias||'#'+item.id }}</small></template></div></div></th>
+          <td><div class="config-capabilities"><span>{{ configTaskTypes(item).filter(taskType=>selectedCategory.taskTypes.includes(taskType)).map(taskLabel).join(' · ') }}</span><small>{{ item.api_protocol === 'h3_standard' ? tr('标准渠道') : protocolLabel(item.api_protocol) }}<template v-if="selectedCategory.id==='llm'"> · {{ item.supports_json_output?tr('JSON 格式化'):tr('提示词 JSON') }}</template><template v-if="selectedCategory.id==='image'"> · {{ imageModelTypes.find(type=>type.value===item.image_model_type)?.label||tr('未选择受支持类型') }}</template><template v-if="selectedCategory.id==='video'"> · {{ videoModelTypes.find(type=>type.value===item.video_model_type)?.label||tr('未选择受支持类型') }}</template></small></div></td>
           <td><dl v-if="configPrices(item).length" class="config-prices"><div v-for="(price,index) in configPrices(item)" :key="index"><dt>{{ price.label }}</dt><dd><AppUnitPrice :amount="price.value" :multiplier="item.pricing?.discount??1" :unit="price.unit"/></dd></div></dl><span v-else class="muted">{{ tr('未配置价格') }}</span></td>
           <td class="numeric">{{ item.concurrency }}</td>
           <td><AppStatusBadge :tone="item.is_active?'success':'neutral'">{{ tr(item.is_active?'已启用':'已停用') }}</AppStatusBadge></td>
@@ -686,12 +691,12 @@ onMounted(()=>{void load()})
 
           <label v-if="!selectedUpstreamModels.length"><span>{{ tr('配置名称') }}</span><input v-model="form.name" name="model-config-name" autofocus required autocomplete="off" :placeholder="tr('例如：豆包 Seed 1.6')" /></label>
           <label><span>{{ tr('并发数') }}</span><input v-model.number="form.concurrency" name="model-concurrency" type="number" min="1" required /></label>
-          <label><span>Base URL</span><span class="input-with-icon"><Server :size="15" /><input v-model="form.base_url" name="model-service-base-url" required autocomplete="off" inputmode="url" spellcheck="false" placeholder="https://api.example.com/v1" /></span></label>
+          <label><span>Base URL</span><span class="input-with-icon"><Server :size="15" /><input v-model="form.base_url" name="model-service-base-url" :required="!preserveChannel" autocomplete="off" inputmode="url" spellcheck="false" :placeholder="preserveChannel ? tr('留空保留现有配置') : 'https://api.example.com/v1'" /></span></label>
           <label>
             <span>API Key</span>
             <span class="input-with-icon secret-input">
               <KeyRound :size="15" />
-              <input v-model="form.api_key" name="model-service-api-key" :type="showApiKey ? 'text' : 'password'" required autocomplete="new-password" autocapitalize="none" spellcheck="false" :placeholder="tr('输入模型服务密钥')" />
+              <input v-model="form.api_key" name="model-service-api-key" :type="showApiKey ? 'text' : 'password'" :required="!preserveChannel" autocomplete="new-password" autocapitalize="none" spellcheck="false" :placeholder="preserveChannel ? tr('留空保留现有配置') : tr('输入模型服务密钥')" />
               <AppButton variant="ghost" size="sm" icon-only type="button" :aria-label="showApiKey ? tr('隐藏 API Key') : tr('显示 API Key')" :title="showApiKey ? tr('隐藏 API Key') : tr('显示 API Key')" @click="showApiKey = !showApiKey">
                 <EyeOff v-if="showApiKey" :size="16" />
                 <Eye v-else :size="16" />
@@ -702,7 +707,7 @@ onMounted(()=>{void load()})
             <label v-if="!selectedUpstreamModels.length" :for="reasoningControlId + '-model-id'">{{ tr('模型名称') }}</label>
             <span v-else>{{ tr('选择要导入的模型') }}</span>
             <div class="model-picker-controls">
-              <input v-if="!selectedUpstreamModels.length" :id="reasoningControlId + '-model-id'" v-model="form.model" name="model-id" required autocomplete="off" spellcheck="false" :placeholder="tr('模型 ID')" />
+              <input v-if="!selectedUpstreamModels.length" :id="reasoningControlId + '-model-id'" v-model="form.model" name="model-id" :required="!preserveChannel" autocomplete="off" spellcheck="false" :placeholder="preserveChannel ? tr('留空保留现有配置') : tr('模型 ID')" />
               <AppButton v-if="!isEditing && ['openai_video','openai_compatible','openrouter_compatible'].includes(form.api_protocol)" type="button" size="sm" variant="secondary" :disabled="discovering || !form.base_url || !form.api_key" @click="discoverModels">{{ tr('读取上游模型') }}</AppButton>
               <AppMultiSelect v-if="discoveredModels.length" v-model="selectedUpstreamModels" class="model-picker-list" :ariaLabel="tr('选择要导入的模型')" :placeholder="tr('选择要导入的模型')" :options="discoveredModels.map(value => ({value, label:value}))" />
             </div>

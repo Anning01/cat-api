@@ -51,7 +51,10 @@ async def signed_video_file(identifier, expires, sig, request):
     receipt = await PlatformCallReceipt.get_or_none(public_id=identifier)
     job = await PlatformVideoJob.get_or_none(receipt_id=receipt.id, status="completed") if receipt else None
     path = f"/v1/videos/{identifier}/file"
-    if not job or (job.output or {}).get("url") != path:
+    if not job:
+        raise HTTPException(404, "Video not found")
+    if (job.output or {}).get("url") != path and not await AiModelConfig.filter(
+            id=receipt.model_config_id, api_protocol="h3_standard").exists():
         raise HTTPException(404, "Video not found")
     return await stream_content(receipt, job, path, request)
 
@@ -83,7 +86,7 @@ async def stream_content(receipt, job, url, request):
         from services.video import get_generator
         from services.video.base import VideoProviderError
         config = await AiModelConfig.get_or_none(id=receipt.model_config_id, scope="official")
-        if not config or config.api_protocol not in {"sd25_metered", "sd25_flat"} or route_hash(config) != job.route_hash:
+        if not config or config.api_protocol not in {"sd25_metered", "sd25_flat", "h3_standard"} or route_hash(config) != job.route_hash:
             raise HTTPException(409, "Original content channel is unavailable")
         try:
             result = await get_generator(config).query(receipt.provider_id)

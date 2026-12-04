@@ -410,9 +410,9 @@ CAPABILITIES[VideoGenerationModelTypeEnum.sd25_full] = replace(_JM, api_protocol
 
 _H3_RATIOS = ("16:9", "4:3", "1:1", "3:4", "9:16", "21:9")
 PROTOCOL_CAPABILITIES = {
-    ImageApiProtocol.wenew: {
+    ImageApiProtocol.h3_standard: {
         VideoGenerationModelTypeEnum.minimax_h3: replace(
-            CAPABILITIES[VideoGenerationModelTypeEnum.minimax_h3], api_protocol=ImageApiProtocol.wenew,
+            CAPABILITIES[VideoGenerationModelTypeEnum.minimax_h3], api_protocol=ImageApiProtocol.h3_standard,
             resolutions=("768p", "1080p"), default_resolution="768p",
             aspect_ratios=_H3_RATIOS, aspect_ratios_by_mode={mode: _H3_RATIOS for mode in GENERATION_MODES},
             duration_max=30, duration_max_by_resolution={"1080p": 15}, max_reference_videos=0,
@@ -474,7 +474,7 @@ def validate_protocol(model_type: str | VideoGenerationModelTypeEnum, protocol: 
 
 def protocol_options() -> dict[str, list[dict]]:
     labels = {
-        ImageApiProtocol.wenew: "WeNew H3",
+        ImageApiProtocol.h3_standard: "MiniMax H3 标准渠道",
         ImageApiProtocol.sd25_metered: "SD 2.5 按秒",
         ImageApiProtocol.sd25_flat: "SD 2.5 按条",
         ImageApiProtocol.guangying_fixed: "光影 AI",

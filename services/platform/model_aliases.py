@@ -27,7 +27,7 @@ VIDEO_NAMES = {
 
 
 def alias_base(config):
-    if config.api_protocol == "wenew":
+    if config.api_protocol == "h3_standard":
         return "minimax-h3-standard"
     base = IMAGE_NAMES.get(config.image_model_type) or VIDEO_NAMES.get(config.video_model_type)
     name = config.name.lower()

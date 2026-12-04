@@ -34,12 +34,12 @@ def audio_seconds(path):
     raise VideoProviderError("无法读取参考音频时长")
 
 
-class WeNewH3Generator(UnifiedVideoGenerator):
+class StandardH3Generator(UnifiedVideoGenerator):
     async def submit(self, prompt, duration=4, aspect_ratio="16:9", **kwargs):
         from services.platform import local_media
         from services.platform.images import media_url
         mode = kwargs.get("generation_mode", "reference")
-        selection = validate_selection("minimax_h3", api_protocol="wenew", generation_mode=mode,
+        selection = validate_selection("minimax_h3", api_protocol="h3_standard", generation_mode=mode,
             resolution=kwargs.get("resolution"), duration=duration, aspect_ratio=aspect_ratio,
             output_format=kwargs.get("output_format"), generate_audio=kwargs.get("generate_audio"),
             return_last_frame=kwargs.get("return_last_frame"))
@@ -129,10 +129,10 @@ class WeNewH3Generator(UnifiedVideoGenerator):
                 url = media_url(data.get("url") or data.get("video_url") or metadata.get("url"))
             except (ValueError, AttributeError):
                 raise VideoProviderError("视频任务已完成但未返回有效成片地址") from None
-            return self._build_result(TaskStatusEnum.completed, progress=100, url=url, duration=metadata.get("duration"))
+            return self._build_result(TaskStatusEnum.completed, progress=100, url=url, duration=metadata.get("duration") if isinstance(metadata, dict) and type(metadata.get("duration")) in (int,float) else None)
         if status == "failed":
-            return self._build_result(TaskStatusEnum.failed, error=data.get("error") or "视频生成失败")
+            return self._build_result(TaskStatusEnum.failed, error="视频生成失败，请凭平台请求编号查询")
         if status in {"queued", "in_progress"}:
             state = TaskStatusEnum.queued if status == "queued" else TaskStatusEnum.running
-            return self._build_result(state, progress=data.get("progress") or 0)
+            return self._build_result(state, progress=data["progress"] if type(data.get("progress")) is int and 0 <= data["progress"] <= 100 else 0)
         raise VideoProviderError("视频任务状态待核对")

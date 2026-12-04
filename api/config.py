@@ -58,6 +58,8 @@ def _check_config_read_access(instance: AiModelConfig, ctx: AuthContext) -> None
 
 def _mask_official_key(item: AiModelConfigOut, ctx: AuthContext) -> AiModelConfigOut:
     """Keys are visible only in administrator configuration views."""
+    if item.api_protocol == "h3_standard":
+        item.base_url = item.model = item.api_key = None
     if item.scope == "studio_platform" or (ctx.user is not None and not ctx.is_super_admin and item.scope == "official"):
         item.api_key = None
     return item
@@ -159,11 +161,11 @@ async def delete_config(config_id: int, ctx: AuthContext = _ADMIN):
 async def activate_config(config_id: int, ctx: AuthContext = _ADMIN):
     _check_config_ownership(await ai_model_config_controller.get(config_id), ctx)
     instance = await ai_model_config_controller.activate(config_id)
-    return ResponseSchema(data=instance)
+    return ResponseSchema(data=_mask_official_key(AiModelConfigOut.model_validate(instance), ctx))
 
 
 @router.post("/{config_id}/deactivate", summary="停用模型配置", response_model=ResponseSchema[AiModelConfigOut])
 async def deactivate_config(config_id: int, ctx: AuthContext = _ADMIN):
     _check_config_ownership(await ai_model_config_controller.get(config_id), ctx)
     instance = await ai_model_config_controller.deactivate(config_id)
-    return ResponseSchema(data=instance)
+    return ResponseSchema(data=_mask_official_key(AiModelConfigOut.model_validate(instance), ctx))

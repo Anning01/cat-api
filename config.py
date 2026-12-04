@@ -22,6 +22,8 @@ def _env_list(name: str, default: list[str]) -> list[str]:
 
 class Settings:
     DEPLOYMENT_ROLE = "platform"
+    # Compatibility with installations whose channel predates neutral protocol identifiers.
+    H3_STORAGE_PROTOCOL = os.getenv("CAT_H3_STORAGE_PROTOCOL") or "h3_standard"
     # 数据库配置
     DATABASE_URL: str = os.getenv(
         "DATABASE_URL", "sqlite://./data/cat-api.db"  # 默认使用 SQLite 数据库
