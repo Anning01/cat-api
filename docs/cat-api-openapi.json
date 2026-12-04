@@ -21081,6 +21081,21 @@
                     "seconds": "4",
                     "size": "1280x720"
                   }
+                },
+                "MiniMax H3 标准渠道": {
+                  "value": {
+                    "model": "minimax-h3-standard",
+                    "prompt": "@image1 中的小猫缓慢转身",
+                    "duration": 12,
+                    "resolution": "768p",
+                    "aspect_ratio": "16:9",
+                    "references": [
+                      {
+                        "type": "image",
+                        "url": "https://cdn.example/cat.png"
+                      }
+                    ]
+                  }
                 }
               }
             }

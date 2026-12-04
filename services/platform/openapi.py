@@ -278,6 +278,11 @@ def public_openapi(app):
             for sample in operation["requestBody"]["content"]["application/json"]["examples"].values():
                 if "model" in sample["value"]:
                     sample["value"]["model"] = example_alias
+        if path == "/videos" and method == "post":
+            operation["requestBody"]["content"]["application/json"]["examples"]["MiniMax H3 标准渠道"] = {
+                "value":{"model":"minimax-h3-standard","prompt":"@image1 中的小猫缓慢转身","duration":12,
+                         "resolution":"768p","aspect_ratio":"16:9",
+                         "references":[{"type":"image","url":"https://cdn.example/cat.png"}]}}
         if path == "/models":
             operation["description"] += " 普通客户端默认返回公开调用别名（如 gpt-image-2.6-sunburst-discount），name 与 ID 相同，不使用后台显示昵称。平台把该别名映射到唯一渠道和供应商原模型名；保留折扣渠道和独立价格，不合并或切换渠道。architecture 提供 OpenRouter 形式的输入/输出模态，endpoints 为平台实际可调用路径。identifier=legacy 返回历史 nv-ID；X-NovelVids-Capabilities 请求头保留旧工作台视图。identifier=alias 可显式请求公开别名视图。所有视图按同一 Key 权限过滤。"
             operation["responses"]["200"]["content"]["application/json"]["example"]["data"][0].update(alias="seedream-5.5",legacy_id="nv-42")

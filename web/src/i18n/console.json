@@ -1,4 +1,5 @@
 {
+  "使用 /v1/videos 提交和查询任务，按成片秒数计费。": "Use /v1/videos to submit and retrieve jobs. Billing is per output second.",
   "原价": "Original price",
   "折后价": "Discounted price",
   "输入图前 {p0} 张免费，之后": "First {p0} input images free, then",

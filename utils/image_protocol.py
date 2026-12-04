@@ -15,6 +15,7 @@ class ImageApiProtocol(StrEnum):
     guangying_fixed = "guangying_fixed"
     unified_video = "unified_video"
     minimax = "minimax"
+    wenew = "wenew"
     autodl = "autodl"
     dashscope = "dashscope"
     volcengine_mediakit = "volcengine_mediakit"

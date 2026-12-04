@@ -64,6 +64,7 @@ class VideoModelCapabilities:
     default_aspect_ratio: str = "adaptive"
     default_output_format: str = "mp4"
     default_generate_audio: bool = True
+    duration_max_by_resolution: dict[str, int] | None = None
     duration_choices: tuple[int, ...] = ()
     api_protocol: ImageApiProtocol = ImageApiProtocol.volcengine_ark
 
@@ -77,6 +78,7 @@ class VideoModelCapabilities:
             },
             "output_formats": list(self.output_formats),
             "generation_modes": list(self.generation_modes),
+            **({"duration_max_by_resolution": dict(self.duration_max_by_resolution)} if self.duration_max_by_resolution else {}),
             "duration_choices": list(self.duration_choices),
             "duration_min": self.duration_min,
             "duration_max": self.duration_max,
@@ -406,7 +408,20 @@ CAPABILITIES[VideoGenerationModelTypeEnum.sd25_full] = replace(_JM, api_protocol
     default_generate_audio=False, reference_audio_without_output_toggle=True, reference_image_max_size_mb=64, reference_video_max_size_mb=64,
     reference_media_duration_min=0)
 
+_H3_RATIOS = ("16:9", "4:3", "1:1", "3:4", "9:16", "21:9")
 PROTOCOL_CAPABILITIES = {
+    ImageApiProtocol.wenew: {
+        VideoGenerationModelTypeEnum.minimax_h3: replace(
+            CAPABILITIES[VideoGenerationModelTypeEnum.minimax_h3], api_protocol=ImageApiProtocol.wenew,
+            resolutions=("768p", "1080p"), default_resolution="768p",
+            aspect_ratios=_H3_RATIOS, aspect_ratios_by_mode={mode: _H3_RATIOS for mode in GENERATION_MODES},
+            duration_max=30, duration_max_by_resolution={"1080p": 15}, max_reference_videos=0,
+            reference_video_duration_max=0, reference_video_total_duration_max=0, reference_audio_duration_min=0,
+            reference_image_formats=("jpg", "jpeg", "png", "webp"), reference_image_max_size_mb=100,
+            supports_audio=False, default_generate_audio=False, reference_audio_without_output_toggle=True,
+            supports_return_last_frame=False, max_request_size_mb=256,
+        ),
+    },
     ImageApiProtocol.unified_video: {
         model_type: replace(
             CAPABILITIES[model_type],
@@ -459,6 +474,7 @@ def validate_protocol(model_type: str | VideoGenerationModelTypeEnum, protocol: 
 
 def protocol_options() -> dict[str, list[dict]]:
     labels = {
+        ImageApiProtocol.wenew: "WeNew H3",
         ImageApiProtocol.sd25_metered: "SD 2.5 按秒",
         ImageApiProtocol.sd25_flat: "SD 2.5 按条",
         ImageApiProtocol.guangying_fixed: "光影 AI",
@@ -534,10 +550,11 @@ def validate_selection(
     if capabilities.duration_choices and selected_duration not in capabilities.duration_choices:
         choices = "、".join(map(str, capabilities.duration_choices))
         raise HTTPException(400, f"当前视频模型支持的时长为 {choices} 秒")
-    if selected_duration != -1 and not capabilities.duration_min <= selected_duration <= capabilities.duration_max:
+    maximum = (capabilities.duration_max_by_resolution or {}).get(selected_resolution, capabilities.duration_max)
+    if selected_duration != -1 and not capabilities.duration_min <= selected_duration <= maximum:
         raise HTTPException(
             status_code=400,
-            detail=localized_message('当前视频模型仅支持 {p1}-{p3} 秒', p1=f'{capabilities.duration_min}', p3=f'{capabilities.duration_max}'),
+            detail=localized_message('当前视频模型仅支持 {p1}-{p3} 秒', p1=f'{capabilities.duration_min}', p3=f'{maximum}'),
         )
     if selected_duration == -1 and not capabilities.supports_auto_duration:
         raise HTTPException(status_code=400, detail=localized_message('当前视频模型不支持自动时长'))

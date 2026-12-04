@@ -67,21 +67,24 @@ def _prompt(prepared: PreparedVideoContent, reference_images: list[str], referen
 class UnifiedVideoGenerator(BaseVideoGenerator):
     """Translate shared video inputs without exposing service-specific details."""
 
-    async def _request(self, method: str, task_id: str | None = None, payload: dict | None = None, *, refresh=False, billing_video_id=None, file=None, idempotency_key=None) -> dict:
+    async def _request(self, method: str, task_id: str | None = None, payload: dict | None = None, *, refresh=False, billing_video_id=None, file=None, files=None, max_body_bytes=None, idempotency_key=None) -> dict:
         submitting = method == "POST"
         headers = {"Authorization": f"Bearer {self.config.api_key}", "Content-Type": "application/json"}
         options = {"json": payload} if payload is not None else {}
-        if file:
+        if file or files:
             headers.pop("Content-Type")
-            options = {"data": payload, "files": {"input_reference": file}}
+            options = {"data": payload, "files": files or {"input_reference": file}}
         if idempotency_key:
             headers["Idempotency-Key"] = str(idempotency_key)
         async with httpx.AsyncClient(timeout=600) as client:
             try:
-                response = await client.request(method, _endpoint(self.config.base_url, task_id),
+                request = client.build_request(method, _endpoint(self.config.base_url, task_id),
                     headers=headers,
                     **({"params":{"refresh":"true"}} if refresh else {}),
                     **options)
+                if max_body_bytes is not None and int(request.headers.get("Content-Length", max_body_bytes + 1)) > max_body_bytes:
+                    raise VideoProviderError(f"视频请求超过 {max_body_bytes // 1024**2} MiB")
+                response = await client.send(request)
             except httpx.HTTPError as exc:
                 not_sent = isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout))
                 logger.warning("video_api_network_error operation=%s error_type=%s", method, type(exc).__name__)

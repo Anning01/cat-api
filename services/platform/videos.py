@@ -110,6 +110,13 @@ def video_options(config, body):
     if mode=="reference" and (counts["image"] > caps.max_reference_images or counts["video"] > caps.max_reference_videos
                               or counts["audio"] > caps.max_reference_audios):
         raise HTTPException(422, "参考素材数量超过所选模型限制")
+    if config.api_protocol == "wenew":
+        if len(body["prompt"]) > 20000 or not body["prompt"].strip():
+            raise HTTPException(422, "视频提示词须为 1–20000 个字符")
+        if counts["audio"] and not counts["image"]:
+            raise HTTPException(422, "参考音频须搭配参考图")
+        if (config.pricing or {}).get("billing_unit") != "second":
+            raise HTTPException(422, "该视频渠道需配置每秒单价")
     rates = config.pricing or {}
     require_video_price(rates, selected.resolution, has_video_reference=bool(counts["video"]))
     return rates
@@ -168,7 +175,7 @@ async def submit_video(ctx, request, key, *, image=None):
             prompt_limit = 10000 if per_second else 20000
             if len(request.prompt) > prompt_limit:
                 raise HTTPException(422, f"光影提示词最多支持 {prompt_limit} 个字符")
-        if config.api_protocol == "autodl" and not request._specified.intersection({"size", "resolution"}):
+        if config.api_protocol in {"autodl", "wenew"} and not request._specified.intersection({"size", "resolution"}):
             request.resolution = "768p"
             request.size = None
             if "aspect_ratio" not in request._specified:

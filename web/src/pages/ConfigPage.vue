@@ -237,7 +237,7 @@ const selectedVideoPricingPreset = computed(() => (
 const isGuangying97 = computed(() => form.value.video_model_type === 'seedance_2_5_guangying_97')
 const isPerCallVideo = computed(() => selectedCategoryId.value === 'video'
   && (editingSyncedPricing.value ? syncedVideoBillingUnit.value : selectedVideoPricingPreset.value?.billing_unit) === 'call')
-const outputOnlyVideo = computed(() => isGuangying97.value || form.value.api_protocol === 'router_team')
+const outputOnlyVideo = computed(() => isGuangying97.value || ['router_team', 'wenew'].includes(form.value.api_protocol))
 const isSecondBillingVideo = computed(() => (
   selectedCategoryId.value === 'video'
   && (editingSyncedPricing.value ? syncedVideoBillingUnit.value : selectedVideoPricingPreset.value?.billing_unit) === 'second'
@@ -281,6 +281,7 @@ function protocolLabel(value: ImageApiProtocol) {
   if (value === 'novelvids') return tr('猫影开放平台')
   if (value === 'volcengine_mediakit') return 'AI MediaKit'
   if (value === 'openai_video') return 'OpenAI Videos'
+  if (value === 'wenew') return 'WeNew H3'
   if (value === 'autodl') return 'AutoDL ComfyUI'
   if (value === 'minimax') return tr('MiniMax 官方')
   if (value === 'dashscope') return tr('阿里云百炼 DashScope')
@@ -306,6 +307,7 @@ const videoProtocolOptions = computed(() => {
 })
 const selectedVideoProtocol = computed(() => videoProtocolOptions.value.find(option => option.value === form.value.api_protocol))
 const selectedVideoProtocolHint = computed(() => {
+  if (form.value.api_protocol === 'wenew') return tr('使用 /v1/videos 提交和查询任务，按成片秒数计费。')
   if (form.value.api_protocol === 'sd25_metered') return tr('成片按秒计费，参考视频总时长四舍五入到整秒。')
   if (form.value.api_protocol === 'sd25_flat') return tr('720p 按条计费，支持 5–30 秒。')
   if (form.value.api_protocol === 'router_team') return tr('填写 RouterTeam 创作中心 API Key，各分辨率按人民币每秒配置。')
@@ -467,7 +469,15 @@ function changeVideoModelType() {
 
 function selectVideoProtocol(value: string) {
   if (value === form.value.api_protocol) return
+  const previous = form.value.api_protocol
   form.value.api_protocol = value as ImageApiProtocol
+  if (value === 'wenew') {
+    form.value.base_url = 'https://api.wenew.tv/v1'
+    form.value.model = 'h3_video'
+    tierPrices.value = { '768p': 0.04, '1080p': 0.05 }
+    return
+  }
+  if (previous === 'wenew') applyVideoPricingPreset()
   const preset = form.value.video_model_type ? videoPreset(form.value.video_model_type) : undefined
   form.value.base_url = preset?.protocol === value ? preset.baseUrl : ''
   form.value.model = preset?.protocol === value ? preset.model : ''

@@ -1,4 +1,4 @@
-export type ImageApiProtocol = 'sd25_metered' | 'sd25_flat' | 'router_team' | 'guangying_fixed' | 'openai_video' | 'novelvids' | 'openai_compatible' | 'openrouter_compatible' | 'volcengine_ark' | 'minimax' | 'autodl' | 'dashscope' | 'volcengine_mediakit' | 'volcengine_openspeech'
+export type ImageApiProtocol = 'wenew' | 'sd25_metered' | 'sd25_flat' | 'router_team' | 'guangying_fixed' | 'openai_video' | 'novelvids' | 'openai_compatible' | 'openrouter_compatible' | 'volcengine_ark' | 'minimax' | 'autodl' | 'dashscope' | 'volcengine_mediakit' | 'volcengine_openspeech'
 
 export type ImageModelType = 'seedream_5_5' | 'seedream_5_lite' | 'seedream_5_pro' | 'seedream_5_flash' | 'gpt_image_2' | 'gpt_image_2_5' | 'gpt_image_2_6' | 'gpt_image_2_6_sunburst' | 'gpt_image_2_6_flare'
 
